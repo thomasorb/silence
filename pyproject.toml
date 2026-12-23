@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "daw"
+version = "0.0.1"
+description = "DAW Linux modulaire : étape 0, socle audio"
+requires-python = ">=3.10"
+dependencies = ["numpy", "numba>=0.60", "PyQt6"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+include = ["daw*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
