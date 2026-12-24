@@ -92,6 +92,7 @@ class Moteur:
         `avant(frequence)` est appelé juste avant le premier bloc.
         """
         self.arreter()
+        compiler()  # jamais dans le fil audio : en temps réel, une compilation le ferait tuer
         flux = alsa.ouvrir(config)
         entree = None
         try:

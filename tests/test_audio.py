@@ -1,7 +1,9 @@
+import time
+
 import numpy as np
 import pytest
 
-from silence.audio import alsa, config as cfg, essai, noyau
+from silence.audio import alsa, config as cfg, essai, moteur, noyau
 
 CARTES = """ 0 [PCH            ]: HDA-Intel - HDA Intel PCH
                       HDA Intel PCH at 0x4406220000 irq 178
@@ -122,3 +124,25 @@ def test_entree_de_la_meme_carte(tmp_path):
     (tmp_path / "pcm").write_text(PRISES)
     entrees = alsa.sorties_directes(tmp_path, "capture")
     assert "hw:CARD=UR22mkII,DEV=0" in [e.nom for e in entrees]
+
+
+def test_jamais_longtemps_sans_repos():
+    """Un fil temps réel qui n'attend jamais est tué au bout de 200 ms : la boucle doit se reposer seule."""
+    import resource
+    import threading
+
+    m = moteur.Moteur()
+    vu = []
+
+    def travailler():
+        m.calculer(48000)  # hors mesure : compile
+        avant, debut = resource.getrusage(resource.RUSAGE_THREAD).ru_nvcsw, time.monotonic()
+        while time.monotonic() - debut < 0.6:
+            noyau.traiter(m.etat, 4096, 48000.0, 0.0, False)
+        vu.append(resource.getrusage(resource.RUSAGE_THREAD).ru_nvcsw - avant)
+
+    m.etat.commandes[noyau.C_VOIX] = 250
+    fil = threading.Thread(target=travailler)
+    fil.start()
+    fil.join()
+    assert vu[0] >= 6

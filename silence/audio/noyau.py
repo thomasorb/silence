@@ -27,6 +27,8 @@ _reprendre = types.ExternalFunction("snd_pcm_recover", types.int32(types.uintp, 
 _couper = types.ExternalFunction("snd_pcm_drop", types.int32(types.uintp))
 _preparer = types.ExternalFunction("snd_pcm_prepare", types.int32(types.uintp))
 _lancer = types.ExternalFunction("snd_pcm_start", types.int32(types.uintp))
+_usage = types.ExternalFunction("getrusage", types.int32(types.int32, types.uintp))
+_dormir = types.ExternalFunction("usleep", types.int32(types.uint32))
 _horloge = types.ExternalFunction("clock_gettime", types.int32(types.int32, types.uintp))
 
 # Commandes écrites par l'interface, lues par la boucle.
@@ -51,12 +53,14 @@ MAX_NOEUDS, MAX_CABLES, MAX_LIGNES, MAX_ENTREES, MAX_PARAMS = 128, 2048, 2048, 1
 MAX_EV, CAPACITE = 256, 8192
 VOIX_MAX = 256
 _MAX_ERREURS_DE_SUITE = 20
+# Linux tue un programme dont un fil temps réel calcule 200 ms sans jamais attendre.
+SANS_REPOS_NS = 50_000_000
 _S16, _S32 = alsa.S16, alsa.S32
 
 Etat = namedtuple("Etat", (
     "commandes", "reglages", "mesures", "noeuds", "cables", "nb_noeuds", "gains", "cibles",
     "lignes", "entrees", "valeurs", "capture", "melange", "anneaux", "ecrits", "lus",
-    "midi", "midi_ecrit", "evenements", "tous", "test", "voix", "maitre", "ts",
+    "midi", "midi_ecrit", "evenements", "tous", "test", "voix", "maitre", "ts", "repos",
 ))
 
 
@@ -73,6 +77,7 @@ def creer_etat(bloc_max=8192):
         midi=np.zeros((CAPACITE, NB_A), f), midi_ecrit=np.zeros(1, i),
         evenements=np.zeros((MAX_EV, NB_EV)), tous=np.zeros((MAX_EV, NB_EV + 1)),
         test=np.zeros(3), voix=np.zeros((VOIX_MAX, 4)), maitre=np.array([1.0, 1.0, 0.0, 0.0]), ts=np.zeros(2, i),
+        repos=np.zeros(20, i),
     )
 
 
@@ -102,6 +107,24 @@ def _appeler(typingctx, adresse, e, s, p, z, m, ev, n, sr):
 def maintenant(ts):
     _horloge(1, ts.ctypes.data)  # CLOCK_MONOTONIC
     return ts[0] * 1_000_000_000 + ts[1]
+
+
+@njit(nogil=True, cache=True)
+def _se_reposer(g):
+    """Fait une pause de 1 ms si le fil n'a pas attendu depuis longtemps.
+
+    La carte fait attendre le fil à chaque bloc. Un rack trop lourd, ou une
+    sortie sans horloge, l'en empêche : mieux vaut alors une coupure de son
+    qu'un programme tué par le système.
+    """
+    r = g.repos
+    _usage(1, r.ctypes.data)  # RUSAGE_THREAD : la case 16 compte les attentes
+    instant = maintenant(g.ts)
+    if r[16] != r[18]:
+        r[18], r[19] = r[16], instant
+    elif instant - r[19] > SANS_REPOS_NS:
+        _dormir(1000)
+        r[19] = maintenant(g.ts)
 
 
 @njit(nogil=True, cache=True)
@@ -317,6 +340,7 @@ def traiter(g, n, frequence, instant, silence):
         t = min(TRANCHE, n - debut)
         _tranche(g, plan, debut, t, frequence, instant + debut * 1e9 / frequence)
         debut += t
+        _se_reposer(g)
     son_de_test(g.test, g.reglages, frequence, g.melange, n, silence)
     charge(g.voix, min(g.commandes[C_VOIX], VOIX_MAX), n, frequence)
     _finir(g, n, frequence, silence)
