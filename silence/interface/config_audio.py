@@ -58,7 +58,7 @@ class Travail(QThread):
 class FenetreAudio(QDialog):
     def __init__(self, chemin_config=None):
         super().__init__()
-        self.setWindowTitle("DAW : configuration audio")
+        self.setWindowTitle("Silence : configuration audio")
         self.setMinimumWidth(560)
         self._chemin = chemin_config
         self._config = cfg.charger(chemin_config)
@@ -211,7 +211,7 @@ class FenetreAudio(QDialog):
                 "le bureau, et certaines coupures peuvent échapper au compteur."
             )
         else:
-            self.mode.setText("Accès direct : latence minimale, mais la carte est réservée au DAW pendant la lecture.")
+            self.mode.setText("Accès direct : latence minimale, mais la carte est réservée à Silence pendant la lecture.")
 
     # État
 

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from daw.audio import alsa, config as cfg, essai, noyau
+from silence.audio import alsa, config as cfg, essai, noyau
 
 CARTES = """ 0 [PCH            ]: HDA-Intel - HDA Intel PCH
                       HDA Intel PCH at 0x4406220000 irq 178

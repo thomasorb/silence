@@ -1,4 +1,4 @@
-"""Réglages de la sortie audio, enregistrés dans ~/.config/daw/audio.json."""
+"""Réglages de la sortie audio, enregistrés dans ~/.config/silence/audio.json."""
 import json
 import os
 from dataclasses import asdict, dataclass, fields
@@ -23,7 +23,7 @@ class ConfigAudio:
 
 def chemin_config():
     base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
-    return Path(base) / "daw" / "audio.json"
+    return Path(base) / "silence" / "audio.json"
 
 
 def charger(chemin=None):

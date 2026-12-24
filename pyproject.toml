@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "daw"
+name = "silence"
 version = "0.0.1"
-description = "DAW Linux modulaire : étape 0, socle audio"
+description = "Silence, DAW Linux modulaire : étape 0, socle audio"
 requires-python = ">=3.10"
 dependencies = ["numpy", "numba>=0.60", "PyQt6"]
 
@@ -13,7 +13,7 @@ dependencies = ["numpy", "numba>=0.60", "PyQt6"]
 dev = ["pytest"]
 
 [tool.setuptools.packages.find]
-include = ["daw*"]
+include = ["silence*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
