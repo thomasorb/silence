@@ -1,0 +1,665 @@
+"""La fenêtre principale : transport, grille, rack et clavier."""
+import json
+from pathlib import Path
+
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QKeySequence, QPainter, QShortcut
+from PyQt6.QtWidgets import (
+    QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox,
+    QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter, QToolButton, QVBoxLayout, QWidget,
+)
+
+from ..audio import alsa, config as cfg
+from ..audio.midi import Midi
+from ..audio.noyau import SOURCE_CLAVIER
+from ..catalogue import Catalogue
+from ..pilote import bibliotheque
+from ..pilote.accompagnement import PARTIES, STYLES
+from ..pilote.grille import ErreurGrille, lire_ireal
+from ..pilote.pilote import TEMPO_MAX, TEMPO_MIN, Pilote
+from ..projet import rack_de_depart
+from ..rack import ErreurRack, Rack
+from . import theme
+from .clavier import Clavier
+from .config_audio import FenetreAudio, Preparation
+from .vue_grille import DialogueGrille, VueGrille
+from .vue_rack import VueRack, menu_ajouter
+
+FILTRE = "Projets Silence (*.silence)"
+
+
+class Niveau(QWidget):
+    """Deux barres : le niveau de sortie, gauche et droite."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(110, 16)
+        self.setToolTip("Niveau de sortie")
+        self._cretes = (0.0, 0.0)
+
+    def montrer(self, cretes):
+        if cretes != self._cretes:
+            self._cretes = cretes
+            self.update()
+
+    def paintEvent(self, _):
+        q = QPainter(self)
+        for i, c in enumerate(self._cretes):
+            y = 1 + 8 * i
+            q.fillRect(0, y, self.width(), 6, theme.couleur(theme.CREUX))
+            largeur = int(self.width() * min(1.0, c) ** 0.5)
+            q.fillRect(0, y, largeur, 6, theme.couleur(theme.ALERTE if c > 0.95 else "#4fb8a4"))
+
+
+def _bouton(texte, action, aide="", cochable=False):
+    b = QPushButton(texte)
+    b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    b.setToolTip(aide)
+    b.setCheckable(cochable)
+    b.clicked.connect(action)
+    return b
+
+
+class Fenetre(QMainWindow):
+    def __init__(self, dossier_instruments=None, chemin_grilles=None, chemin_audio=None):
+        super().__init__()
+        self.setAcceptDrops(True)
+        self._chemin_audio = chemin_audio
+        self.config = cfg.charger(chemin_audio)
+        self.catalogue = Catalogue(dossier_instruments)
+        self.rack = Rack(self.catalogue)
+        self.moteur = self.rack.moteur
+        self.pilote = Pilote(self.moteur)
+        self.midi = Midi(self.moteur)
+        self.bibliotheque = bibliotheque.Bibliotheque(chemin_grilles)
+        self.chemin = None
+        self._editeurs = {}
+        self._preparation = None
+        self._pret = self._modifie = False
+        rack_de_depart(self.rack)
+        self._construire()
+        self._remplir_liste()
+        self._choisir_grille(self.bibliotheque.fiches[0] if self.bibliotheque.fiches else None)
+        self._marquer(False)
+        self._horloge = QTimer(self)
+        self._horloge.timeout.connect(self._rafraichir)
+        self._horloge.start(40)
+        self._horloge_midi = QTimer(self)
+        self._horloge_midi.timeout.connect(self.midi.surveiller)
+        self._horloge_midi.start(3000)
+        self._dire("Préparation du moteur audio…")
+
+    def preparer_son(self):
+        """Compile le moteur hors de l'interface, puis démarre le son."""
+        self._preparation = Preparation(self)
+        self._preparation.finished.connect(self._moteur_pret)
+        self._preparation.start()
+
+    # Construction
+
+    def _construire(self):
+        self.vue = VueRack(self.rack)
+        self.vue.modifie.connect(lambda: self._marquer(True))
+        self.vue.erreur.connect(self._alerter)
+        self.vue.edition.connect(self._editer)
+        zone = QScrollArea()
+        zone.setWidget(self.vue)
+        zone.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        zone.setMinimumWidth(self.vue.width() + 14)
+        zone.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.zone_rack = zone
+        partage = QSplitter()
+        partage.addWidget(self._panneau_grille())
+        partage.addWidget(zone)
+        partage.setStretchFactor(0, 1)
+        partage.setStretchFactor(1, 0)
+        partage.setChildrenCollapsible(False)
+        centre = QWidget()
+        page = QVBoxLayout(centre)
+        page.setContentsMargins(0, 0, 0, 0)
+        page.setSpacing(0)
+        page.addWidget(self._barre_transport())
+        page.addWidget(partage, 1)
+        page.addWidget(self._barre_basse())
+        self.setCentralWidget(centre)
+        self.resize(1300, 860)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setFocus()
+        self._menus()
+        for touche, action in ((Qt.Key.Key_Tab, self.retourner), (Qt.Key.Key_Space, self.basculer_lecture)):
+            QShortcut(QKeySequence(touche), self, action)
+
+    def _menus(self):
+        fichier = self.menuBar().addMenu("Fichier")
+        for nom, touche, action in (
+                ("Nouveau", "Ctrl+N", self._nouveau), ("Ouvrir…", "Ctrl+O", self._ouvrir), ("Enregistrer", "Ctrl+S", self._enregistrer),
+                ("Enregistrer sous…", "Ctrl+Shift+S", self._enregistrer_sous), (None, None, None), ("Quitter", "Ctrl+Q", self.close)):
+            if nom:
+                fichier.addAction(nom, touche, action)
+            else:
+                fichier.addSeparator()
+        rack = self.menuBar().addMenu("Rack")
+        rack.addAction("Retourner (Tab)", self.retourner)
+        self._menu_ajout = rack.addMenu("Ajouter")
+        self._menu_ajout.aboutToShow.connect(lambda: self._remplir_ajout(self._menu_ajout))
+        rack.addAction("Nouvel instrument…", "Ctrl+I", lambda: self._editer(None))
+        rack.addSeparator()
+        rack.addAction("Remettre le trio de départ", self._trio)
+        grilles = self.menuBar().addMenu("Grilles")
+        grilles.addAction("Importer un fichier iReal Pro…", self._importer_fichier)
+        grilles.addAction("Coller un lien iReal Pro…", self._importer_lien)
+        grilles.addAction("Écrire une grille…", self._ecrire_grille)
+        audio = self.menuBar().addMenu("Audio")
+        audio.addAction("Réglages audio et MIDI…", self.regler_audio)
+
+    def _barre_transport(self):
+        barre = QWidget()
+        barre.setObjectName("barre")
+        ligne = QHBoxLayout(barre)
+        ligne.setContentsMargins(12, 8, 12, 8)
+        self.lecture = _bouton("▶  Lecture", self.basculer_lecture, "Barre d'espace")
+        self.lecture.setMinimumWidth(104)
+        self.tempo = QSpinBox()
+        self.tempo.setRange(TEMPO_MIN, TEMPO_MAX)
+        self.tempo.setSuffix(" bpm")
+        self.tempo.setKeyboardTracking(False)
+        self.tempo.valueChanged.connect(self._changer_tempo)
+        self.tempo.editingFinished.connect(self.setFocus)
+        self.style_ = QComboBox()
+        self.style_.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        for cle, s in STYLES.items():
+            self.style_.addItem(s.nom, cle)
+        self.style_.setToolTip("En cours de lecture, le nouveau style prend effet au tour suivant.")
+        self.style_.activated.connect(self._changer_style)
+        self.tours = QSpinBox()
+        self.tours.setRange(0, 99)
+        self.tours.setValue(0)
+        self.tours.setSpecialValueText("en boucle")
+        self.tours.setSuffix(" tours")
+        self.tours.setToolTip("Nombre de fois que la grille est jouée")
+        self.tours.valueChanged.connect(self._changer_tours)
+        self.tours.editingFinished.connect(self.setFocus)
+        self.decompte = QCheckBox("Décompte")
+        self.decompte.setChecked(True)
+        self.decompte.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.decompte.toggled.connect(self._changer_decompte)
+        self.ou = QLabel()
+        self.ou.setMinimumWidth(150)
+        self.ou.setStyleSheet(f"color: {theme.DOUX};")
+        self.volume = QSlider(Qt.Orientation.Horizontal)
+        self.volume.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.volume.setRange(0, 100)
+        self.volume.setFixedWidth(120)
+        self.volume.setToolTip("Volume général")
+        self.volume.valueChanged.connect(self._changer_volume)
+        self.volume.setValue(80)
+        self.niveau = Niveau()
+        self.son = _bouton("Son", self._basculer_son, "Allume ou éteint la carte son. Éteinte, elle est libre pour les autres programmes.", True)
+        for w in (self.lecture, self.tempo, self.style_, self.tours, self.decompte, self.ou):
+            ligne.addWidget(w)
+        ligne.addStretch(1)
+        for w in (QLabel("Volume"), self.volume, self.niveau, self.son):
+            ligne.addWidget(w)
+        return barre
+
+    def _panneau_grille(self):
+        self.titre = QLabel()
+        self.titre.setStyleSheet("font-size: 17px; font-weight: 600;")
+        self.titre.setWordWrap(True)
+        self.sous_titre = QLabel()
+        self.sous_titre.setStyleSheet(f"color: {theme.DOUX};")
+        self.sous_titre.setWordWrap(True)
+        self.vue_grille = VueGrille()
+        zone = QScrollArea()
+        zone.setWidget(self.vue_grille)
+        zone.setWidgetResizable(True)
+        zone.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        parties = QHBoxLayout()
+        self.parties = {}
+        for nom, canal in PARTIES.items():
+            b = _bouton(nom, lambda coche, c=canal: self._couper(c, coche), f"Partie jouée par le pilote sur le canal {canal}", True)
+            b.setChecked(True)
+            self.parties[canal] = b
+            parties.addWidget(b)
+        self.recherche = QLineEdit()
+        self.recherche.setPlaceholderText("Chercher une grille")
+        self.recherche.setClearButtonEnabled(True)
+        self.recherche.textChanged.connect(self._filtrer)
+        self.liste = QListWidget()
+        self.liste.setMaximumHeight(210)
+        self.liste.currentRowChanged.connect(self._grille_choisie)
+        self.liste.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.liste.customContextMenuRequested.connect(self._menu_grille)
+        importer = QToolButton()
+        importer.setText("Ajouter ▾")
+        importer.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        importer.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(importer)
+        menu.addAction("Importer un fichier iReal Pro…", self._importer_fichier)
+        menu.addAction("Coller un lien iReal Pro…", self._importer_lien)
+        menu.addAction("Écrire une grille…", self._ecrire_grille)
+        importer.setMenu(menu)
+        haut = QHBoxLayout()
+        haut.addWidget(self.recherche, 1)
+        haut.addWidget(importer)
+        panneau = QWidget()
+        panneau.setObjectName("fond")
+        panneau.setMinimumWidth(330)
+        page = QVBoxLayout(panneau)
+        page.setContentsMargins(12, 12, 4, 8)
+        page.addWidget(self.titre)
+        page.addWidget(self.sous_titre)
+        page.addWidget(zone, 1)
+        page.addLayout(parties)
+        page.addLayout(haut)
+        page.addWidget(self.liste)
+        return panneau
+
+    def _barre_basse(self):
+        barre = QWidget()
+        barre.setObjectName("barre")
+        ligne = QHBoxLayout(barre)
+        ligne.setContentsMargins(12, 6, 12, 6)
+        self.canal = QComboBox()
+        self.canal.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.canal.setToolTip("Canal joué par le clavier à l'écran")
+        self.canal.addItems([f"Canal {i}" for i in range(1, 17)])
+        clavier = Clavier()
+        clavier.joue.connect(lambda n, level: self._jouer(1, n, level))
+        clavier.relache.connect(lambda n: self._jouer(0, n, 0.0))
+        self.ajouter = QToolButton()
+        self.ajouter.setText("Ajouter ▾")
+        self.ajouter.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.ajouter.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.ajouter)
+        menu.aboutToShow.connect(lambda: self._remplir_ajout(menu))
+        self.ajouter.setMenu(menu)
+        self.dos = _bouton("Voir le dos", self.retourner, "Touche Tab")
+        self.etat = QLabel()
+        self.etat.setStyleSheet(f"color: {theme.DOUX};")
+        self.etat.setWordWrap(True)
+        self.etat.setMinimumWidth(270)
+        self.etat.setMaximumWidth(330)
+        for w in (self.canal, clavier):
+            ligne.addWidget(w)
+        ligne.addWidget(self.etat, 1)
+        ligne.addWidget(self.ajouter)
+        ligne.addWidget(self.dos)
+        return barre
+
+    # Messages
+
+    def _dire(self, texte, alerte=False):
+        self.etat.setText(texte)
+        self.etat.setToolTip(texte)
+        self.etat.setStyleSheet(f"color: {theme.ALERTE if alerte else theme.DOUX};")
+        self._message = bool(texte)
+
+    def _alerter(self, texte):
+        self._dire(texte, True)
+
+    def _marquer(self, modifie):
+        self._modifie = modifie
+        nom = Path(self.chemin).stem if self.chemin else "Sans titre"
+        self.setWindowTitle(f"{nom}{' *' if modifie else ''} — Silence")
+
+    # Son
+
+    def _moteur_pret(self):
+        self._pret = True
+        try:
+            self.midi.demarrer()
+        except alsa.ErreurAudio as e:
+            self._alerter(str(e))
+        self._regler_midi()
+        if not self.config.sortie:
+            sorties = alsa.lister_sorties()
+            partagee = next((s for s in sorties if s.partagee), None)
+            if not partagee:
+                self._alerter("Choisis une sortie dans Audio, Réglages audio et MIDI.")
+                return
+            self.config.sortie = partagee.nom
+        self.allumer()
+
+    def _regler_midi(self):
+        c = self.config
+        self.midi.regler(c.midi_entree, c.midi_sortie, c.midi_canal)
+
+    def allumer(self):
+        self._dire("")
+        try:
+            self.rack.demarrer(self.config)
+        except alsa.ErreurAudio as e:
+            self._alerter(str(e))
+        self.son.setChecked(self.moteur.actif)
+
+    def eteindre(self):
+        self.pilote.arreter()
+        try:
+            self.moteur.arreter()
+        except alsa.ErreurAudio as e:
+            self._alerter(str(e))
+        self.son.setChecked(False)
+        self.niveau.montrer((0.0, 0.0))
+
+    def _basculer_son(self):
+        if not self._pret:
+            self.son.setChecked(False)
+        elif self.moteur.flux is not None:
+            self.eteindre()
+            self._dire("Son éteint.")
+        else:
+            self.allumer()
+
+    def regler_audio(self):
+        if not self._pret:
+            return
+        actif = self.moteur.flux is not None
+        self.eteindre()
+        FenetreAudio(self._chemin_audio, self.midi, self).exec()
+        ancienne, self.config = self.config, cfg.charger(self._chemin_audio)
+        self._regler_midi()
+        if (actif or ancienne != self.config) and self.config.sortie:
+            self.allumer()
+
+    def _jouer(self, genre, note, level):
+        self.moteur.envoyer(SOURCE_CLAVIER, genre, self.canal.currentIndex() + 1, note, level)
+
+    def _changer_volume(self, v):
+        self.moteur.regler_volume((v / 80) ** 2)
+
+    def _rafraichir(self):
+        if self.moteur.flux is not None and not self.moteur.actif:
+            erreur = self.moteur.erreur or "La lecture s'est arrêtée."
+            self.eteindre()
+            self._alerter(f"{erreur} Clique sur Son pour relancer.")
+        actif = self.moteur.actif
+        if actif:
+            self.niveau.montrer(self.moteur.cretes)
+            if not self._message:
+                m = self.moteur.mesures()
+                midi = " · MIDI branché" if self.midi.est_branche("entree") or self.midi.est_branche("sortie") else ""
+                self.etat.setText(f"Charge {100 * m.charge:.0f} % (pointe {100 * m.charge_max:.0f} %) · {m.coupures} coupure"
+                                  f"{'s' if m.coupures > 1 else ''} · {self.moteur.flux.latence_ms:.1f} ms{midi}")
+        p = self.pilote.position()
+        self.vue_grille.suivre(p)
+        if p:
+            self.ou.setText("Décompte" if p.tour == 0 else f"Tour {p.tour}, mesure {p.mesure + 1}, temps {p.temps + 1}")
+        else:
+            self.ou.setText("")
+        texte = "■  Arrêt" if self.pilote.en_lecture else "▶  Lecture"
+        if self.lecture.text() != texte:
+            self.lecture.setText(texte)
+
+    # Transport
+
+    def basculer_lecture(self):
+        if self.pilote.en_lecture:
+            self.pilote.arreter()
+            return
+        if not self._pret:
+            return
+        if not self.moteur.actif:
+            self.allumer()
+        if self.moteur.actif:
+            self._dire("")
+            self.pilote.lire()
+
+    def _changer_tempo(self, v):
+        self.pilote.regler_tempo(v)
+        self._marquer(True)
+
+    def _changer_style(self, _):
+        self.pilote.regler_style(self.style_.currentData())
+        self._marquer(True)
+
+    def _changer_tours(self, v):
+        self.pilote.tours = v
+        self._marquer(True)
+
+    def _changer_decompte(self, coche):
+        self.pilote.decompte = coche
+
+    def _couper(self, canal, joue):
+        self.pilote.niveaux[canal] = 1.0 if joue else 0.0
+        self._marquer(True)
+
+    # Grilles
+
+    def _remplir_liste(self, choisie=None):
+        self.liste.blockSignals(True)
+        self.liste.clear()
+        for i, f in enumerate(self.bibliotheque.fiches):
+            self.liste.addItem(f["titre"])
+            if f["titre"] == choisie:
+                self.liste.setCurrentRow(i)
+        self.liste.blockSignals(False)
+        self._filtrer(self.recherche.text())
+
+    def _filtrer(self, texte):
+        for i in range(self.liste.count()):
+            self.liste.item(i).setHidden(texte.casefold() not in self.liste.item(i).text().casefold())
+
+    def _grille_choisie(self, rang):
+        if 0 <= rang < len(self.bibliotheque.fiches):
+            self._choisir_grille(self.bibliotheque.fiches[rang])
+
+    def _choisir_grille(self, fiche):
+        if fiche is None:
+            return
+        try:
+            self.montrer_grille(bibliotheque.depuis_dict(fiche))
+        except ErreurGrille as e:
+            self._alerter(str(e))
+
+    def montrer_grille(self, grille):
+        joue = self.pilote.en_lecture
+        self.pilote.charger(grille)
+        self.vue_grille.montrer(grille)
+        self.titre.setText(grille.titre)
+        details = [d for d in (grille.compositeur, grille.style, grille.tonalite, f"{len(grille.forme())} mesures") if d]
+        self.sous_titre.setText(" · ".join(details))
+        self._montrer_pilote()
+        self._marquer(True)
+        if joue:
+            self.pilote.lire()
+
+    def _montrer_pilote(self):
+        for w in (self.tempo, self.tours):
+            w.blockSignals(True)
+        self.tempo.setValue(round(self.pilote.tempo))
+        self.tours.setValue(self.pilote.tours)
+        for w in (self.tempo, self.tours):
+            w.blockSignals(False)
+        self.style_.setCurrentIndex(self.style_.findData(self.pilote.style))
+        for canal, b in self.parties.items():
+            b.setChecked(self.pilote.niveaux.get(canal, 1.0) > 0)
+
+    def _ajouter_grilles(self, texte):
+        try:
+            grilles = lire_ireal(texte)
+            self.bibliotheque.ajouter(grilles)
+        except (ErreurGrille, OSError) as e:
+            self._alerter(str(e))
+            return
+        self._remplir_liste(grilles[0].titre)
+        self.montrer_grille(grilles[0])
+        self._dire(f"{len(grilles)} grilles importées." if len(grilles) > 1 else f"« {grilles[0].titre} » est importée.")
+
+    def _importer_fichier(self, chemin=None):
+        if not chemin:
+            chemin, _ = QFileDialog.getOpenFileName(self, "Importer des grilles iReal Pro", "", "iReal Pro (*.html *.htm *.txt);;Tous (*)")
+        if chemin:
+            try:
+                self._ajouter_grilles(Path(chemin).read_text(errors="replace"))
+            except OSError as e:
+                self._alerter(f"Lecture impossible : {e}")
+
+    def _importer_lien(self):
+        texte, ok = QInputDialog.getMultiLineText(self, "Coller un lien iReal Pro", "Lien commençant par irealb:// ou irealbook://")
+        if ok and texte.strip():
+            self._ajouter_grilles(texte)
+
+    def _ecrire_grille(self, grille=None):
+        d = DialogueGrille(grille or None, self)
+        if d.exec():
+            if grille and grille.titre != d.grille.titre:
+                self.bibliotheque.retirer(grille.titre)
+            self.bibliotheque.ajouter([d.grille])
+            self._remplir_liste(d.grille.titre)
+            self.montrer_grille(d.grille)
+
+    def _menu_grille(self, point):
+        element = self.liste.itemAt(point)
+        if element is None:
+            return
+        fiche = self.bibliotheque.fiches[self.liste.row(element)]
+        menu = QMenu(self)
+        if not fiche["source"].startswith("irealb"):
+            menu.addAction("Modifier…", lambda: self._ecrire_grille(bibliotheque.depuis_dict(fiche)))
+        menu.addAction("Retirer de la liste", lambda: self._retirer_grille(fiche["titre"]))
+        menu.exec(self.liste.mapToGlobal(point))
+
+    def _retirer_grille(self, titre):
+        self.bibliotheque.retirer(titre)
+        self._remplir_liste()
+
+    # Rack
+
+    def retourner(self):
+        self.vue.retourner()
+        self.dos.setText("Voir la façade" if self.vue.dos else "Voir le dos")
+
+    def _remplir_ajout(self, menu):
+        menu_ajouter(menu, self.catalogue, self.vue.ajouter, self._alerter)
+
+    def _trio(self):
+        if QMessageBox.question(self, "Trio de départ", "Remplacer tout le rack par le trio de départ ?") == QMessageBox.StandardButton.Yes:
+            rack_de_depart(self.rack)
+            self.vue.reconstruire()
+            self._marquer(True)
+
+    def _editer(self, appareil):
+        from .editeur import FenetreEditeur
+
+        cle = appareil.id if appareil else None
+        ouvert = self._editeurs.get(cle)
+        if ouvert is None or not ouvert.isVisible():
+            ouvert = self._editeurs[cle] = FenetreEditeur(self.catalogue, self.rack, appareil, self)
+            ouvert.enregistre.connect(self._instrument_enregistre)
+        ouvert.show()
+        ouvert.raise_()
+        ouvert.activateWindow()
+
+    def _instrument_enregistre(self, _):
+        self.vue.reconstruire()
+        self._marquer(True)
+
+    # Projets
+
+    def contenu(self):
+        """Tout ce qu'il faut pour retrouver la séance."""
+        p = self.pilote
+        return {"pilote": {
+            "grille": bibliotheque.vers_dict(p.grille) if p.grille else None, "tempo": p.tempo, "style": p.style,
+            "tours": p.tours, "niveaux": {str(c): v for c, v in p.niveaux.items()}, "volume": self.volume.value()}}
+
+    def charger_projet(self, chemin):
+        try:
+            contenu = json.loads(Path(chemin).read_text())
+            self.pilote.arreter()
+            problemes = self.rack.depuis_dict(contenu)
+        except (OSError, ValueError, ErreurRack) as e:
+            self._alerter(f"Ouverture impossible : {e}")
+            self.vue.reconstruire()
+            return False
+        self.vue.reconstruire()
+        try:
+            d = contenu.get("pilote") or {}
+            if d.get("grille"):
+                self.montrer_grille(bibliotheque.depuis_dict(d["grille"]))
+            self.pilote.style = d["style"] if d.get("style") in STYLES else self.pilote.style
+            self.pilote.tempo = float(min(TEMPO_MAX, max(TEMPO_MIN, d.get("tempo", self.pilote.tempo))))
+            self.pilote.tours = int(d.get("tours", 0))
+            self.pilote.niveaux = {int(c): float(v) for c, v in d.get("niveaux", {}).items()}
+            self.volume.setValue(int(d.get("volume", 80)))
+        except (ErreurGrille, TypeError, ValueError, AttributeError) as e:
+            problemes.append(f"Réglages du pilote ignorés : {e}")
+        self._montrer_pilote()
+        self.chemin = str(chemin)
+        self._marquer(False)
+        self._dire(" ".join(problemes), bool(problemes))
+        return True
+
+    def _garder(self):
+        """Propose d'enregistrer. Renvoie False si l'utilisateur annule."""
+        if not self._modifie:
+            return True
+        B = QMessageBox.StandardButton
+        boite = QMessageBox(QMessageBox.Icon.Question, "Silence", "Enregistrer les changements de ce projet ?",
+                            B.Save | B.Discard | B.Cancel, self)
+        for b, nom in ((B.Save, "Enregistrer"), (B.Discard, "Ne pas enregistrer"), (B.Cancel, "Annuler")):
+            boite.button(b).setText(nom)
+        reponse = boite.exec()
+        return self._enregistrer() if reponse == B.Save else reponse == B.Discard
+
+    def _nouveau(self):
+        if self._garder():
+            self.pilote.arreter()
+            rack_de_depart(self.rack)
+            self.vue.reconstruire()
+            self.chemin = None
+            self._marquer(False)
+
+    def _ouvrir(self):
+        if self._garder():
+            chemin, _ = QFileDialog.getOpenFileName(self, "Ouvrir un projet", "", FILTRE)
+            if chemin:
+                self.charger_projet(chemin)
+
+    def _enregistrer(self):
+        if not self.chemin:
+            return self._enregistrer_sous()
+        try:
+            self.rack.enregistrer(self.chemin, self.contenu())
+        except OSError as e:
+            self._alerter(f"Enregistrement impossible : {e}")
+            return False
+        self._marquer(False)
+        self._dire("Projet enregistré.")
+        return True
+
+    def _enregistrer_sous(self):
+        chemin, _ = QFileDialog.getSaveFileName(self, "Enregistrer le projet", self.chemin or "projet.silence", FILTRE)
+        if not chemin:
+            return False
+        self.chemin = chemin if chemin.endswith(".silence") else f"{chemin}.silence"
+        return self._enregistrer()
+
+    # Fenêtre
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() or e.mimeData().hasText():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        fichiers = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        if fichiers and fichiers[0].endswith(".silence"):
+            if self._garder():
+                self.charger_projet(fichiers[0])
+        elif fichiers:
+            self._importer_fichier(fichiers[0])
+        else:
+            self._ajouter_grilles(e.mimeData().text())
+
+    def closeEvent(self, e):
+        if any(f.isVisible() and not f.close() for f in self._editeurs.values()) or not self._garder():
+            e.ignore()
+            return
+        self._horloge.stop()
+        self._horloge_midi.stop()
+        self.eteindre()
+        self.midi.arreter()
+        if self._preparation:
+            self._preparation.wait()
+        super().closeEvent(e)

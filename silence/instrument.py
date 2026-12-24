@@ -200,7 +200,7 @@ class Instrument:
         cls.cv_des_params = {}
         for i, p in enumerate(cls.params):
             if p.cv:
-                prise = EntreeCV(f"CV {p.titre}")
+                prise = EntreeCV(f"CV {p.titre}" + (f" {p.serie[1] + 1}" if hasattr(p, "serie") else ""))
                 prise.cle = f"cv_{p.cle}"
                 cls.cv_des_params[i] = len(cls.entrees)
                 cls.entrees.append(prise)

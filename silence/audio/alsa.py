@@ -6,7 +6,7 @@ appelle directement depuis le code compilé.
 import ctypes
 import errno
 import re
-from ctypes import POINTER, byref, c_char_p, c_int, c_long, c_uint, c_ulong, c_void_p
+from ctypes import POINTER, byref, c_char_p, c_int, c_uint, c_ulong, c_void_p
 from dataclasses import dataclass
 from pathlib import Path
 

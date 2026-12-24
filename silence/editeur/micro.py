@@ -5,7 +5,7 @@ devient. Dans un modèle de code, {entree} est remplacé par la valeur de
 l'entrée, {sortie} par le nom de la variable à remplir, et {z} par l'endroit où
 ranger son état.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 FORMES = ("Carré", "Triangle", "Sinus", "Dent de scie")
 

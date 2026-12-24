@@ -17,7 +17,7 @@ from numba import carray, njit, types
 from numba.core import cgutils
 from numba.extending import intrinsic
 
-from ..dsp import CONTROLEUR, NB_EV, SILENCE_TOTAL
+from ..dsp import NB_EV, SILENCE_TOTAL
 from ..instrument import SIGNATURE, TRANCHE
 from . import alsa
 

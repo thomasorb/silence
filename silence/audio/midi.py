@@ -5,7 +5,6 @@ applications MIDI. Un fil compilé lit l'un vers le moteur et vide la file du
 pilote dans l'autre, à l'instant où chaque note s'entend. À l'intérieur du
 logiciel, `level` va de 0 à 1. Il devient une vélocité de 1 à 127 ici seulement.
 """
-import ctypes
 import errno
 import threading
 from ctypes import POINTER, byref, c_char_p, c_int, c_uint, c_void_p

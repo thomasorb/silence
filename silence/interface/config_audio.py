@@ -1,4 +1,4 @@
-"""Fenêtre de configuration de la sortie audio."""
+"""Fenêtre de configuration audio et MIDI."""
 import threading
 
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
@@ -56,12 +56,13 @@ class Travail(QThread):
 
 
 class FenetreAudio(QDialog):
-    def __init__(self, chemin_config=None):
-        super().__init__()
+    def __init__(self, chemin_config=None, midi=None, parent=None):
+        super().__init__(parent)
         self.setWindowTitle("Silence : configuration audio")
         self.setMinimumWidth(560)
         self._chemin = chemin_config
         self._config = cfg.charger(chemin_config)
+        self._midi = midi
         self.moteur = moteur.Moteur()
         self._travail = None
         self._construire()
@@ -104,8 +105,22 @@ class FenetreAudio(QDialog):
         formulaire.addRow("Taille de bloc", self.bloc)
         formulaire.addRow("Tampon", self.periodes)
         formulaire.addRow("Latence de sortie", self.latence)
-        reglages = QGroupBox("Sortie audio")
+        self.entree = QCheckBox("Ouvrir aussi l'entrée audio de cette carte")
+        self.entree.setToolTip("Le signal arrive dans le rack par l'appareil « Entrée audio ».")
+        formulaire.addRow("Entrée", self.entree)
+        reglages = QGroupBox("Audio")
         reglages.setLayout(formulaire)
+
+        self.midi_entree, self.midi_sortie, self.midi_canal = (QComboBox() for _ in range(3))
+        self.midi_canal.addItem("Garder le canal reçu", 0)
+        for c in range(1, 17):
+            self.midi_canal.addItem(f"Tout mettre sur le canal {c}", c)
+        formulaire = QFormLayout()
+        formulaire.addRow("Jouer avec", self.midi_entree)
+        formulaire.addRow("Canal", self.midi_canal)
+        formulaire.addRow("Envoyer le pilote vers", self.midi_sortie)
+        midi = QGroupBox("MIDI")
+        midi.setLayout(formulaire)
 
         self.jouer = QPushButton("Jouer un son de test")
         self.gauche, self.droite = QCheckBox("Gauche"), QCheckBox("Droite")
@@ -158,12 +173,13 @@ class FenetreAudio(QDialog):
         bas.addWidget(self.enregistrer)
         bas.addWidget(fermer)
         page = QVBoxLayout(self)
-        for w in (reglages, test, stabilite, self.message):
+        for w in (reglages, midi, test, stabilite, self.message):
             page.addWidget(w)
         page.addLayout(bas)
 
         for w in (self.sortie, self.frequence, self.bloc, self.periodes):
             w.activated.connect(self._reglage_change)
+        self.entree.toggled.connect(self._reglage_change)
         self.actualiser.clicked.connect(self._actualiser_sorties)
         self.jouer.clicked.connect(self._basculer_son)
         self.volume.valueChanged.connect(self._regler_son)
@@ -185,18 +201,34 @@ class FenetreAudio(QDialog):
         if choisie and choisie not in self._sorties:
             self.sortie.addItem(f"{choisie} (débranchée)", choisie)
         self.sortie.setCurrentIndex(max(0, self.sortie.findData(choisie)) if self.sortie.count() else -1)
+        self._remplir_midi()
+
+    def _remplir_midi(self):
+        ports = self._midi.ports() if self._midi else []
+        for liste, sens, rien in ((self.midi_entree, "entree", "Aucun appareil"), (self.midi_sortie, "sortie", "Rien, rester dans le rack")):
+            choisi = liste.currentData() if liste.count() else getattr(self._config, f"midi_{sens}")
+            liste.clear()
+            liste.addItem(rien, "")
+            for nom in dict.fromkeys(p.nom for p in ports if getattr(p, sens)):
+                liste.addItem(nom.replace(":", ", "), nom)
+            if choisi and liste.findData(choisi) < 0:
+                liste.addItem(f"{choisi.replace(':', ', ')} (débranché)", choisi)
+            liste.setCurrentIndex(max(0, liste.findData(choisi)))
 
     def _afficher_config(self, config):
         for liste, valeur in (
             (self.frequence, config.frequence), (self.bloc, config.bloc), (self.periodes, config.periodes)
         ):
             liste.setCurrentIndex(liste.findData(valeur))
+        self.entree.setChecked(config.entree)
+        self.midi_canal.setCurrentIndex(self.midi_canal.findData(config.midi_canal))
         self._afficher_details()
 
     def config_affichee(self):
         return cfg.ConfigAudio(
             self.sortie.currentData() or "", self.frequence.currentData(),
-            self.bloc.currentData(), self.periodes.currentData(),
+            self.bloc.currentData(), self.periodes.currentData(), self.entree.isChecked(),
+            self.midi_entree.currentData() or "", self.midi_canal.currentData() or 0, self.midi_sortie.currentData() or "",
         )
 
     def _afficher_details(self):
@@ -211,7 +243,7 @@ class FenetreAudio(QDialog):
                 "le bureau, et certaines coupures peuvent échapper au compteur."
             )
         else:
-            self.mode.setText("Accès direct : latence minimale, mais la carte est réservée à Silence pendant la lecture.")
+            self.mode.setText("Accès direct : latence minimale, mais la carte est réservée à Silence tant que le son est allumé.")
 
     # État
 
@@ -227,7 +259,7 @@ class FenetreAudio(QDialog):
         occupe = self._travail is not None
         libre = self._pret and not occupe
         possible = libre and self.sortie.count() > 0
-        for w in (self.sortie, self.frequence, self.bloc, self.periodes, self.actualiser):
+        for w in (self.sortie, self.frequence, self.bloc, self.periodes, self.actualiser, self.entree):
             w.setEnabled(libre)
         for w in (self.jouer, self.chercher, self.long, self.enregistrer):
             w.setEnabled(possible)
@@ -252,7 +284,7 @@ class FenetreAudio(QDialog):
 
     # Actions
 
-    def _reglage_change(self):
+    def _reglage_change(self, _=None):
         self._afficher_details()
         if self.moteur.flux is not None:
             self._demarrer_son()
