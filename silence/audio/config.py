@@ -15,6 +15,10 @@ class ConfigAudio:
     frequence: int = 48000
     bloc: int = 256
     periodes: int = 3
+    entree: bool = False  # ouvrir aussi l'entrée audio de la carte
+    midi_entree: str = ""  # port MIDI à écouter ; vide = aucun
+    midi_canal: int = 0  # canal donné aux notes reçues ; 0 = inchangé
+    midi_sortie: str = ""  # port MIDI où envoyer le pilote ; vide = aucun
 
     @property
     def latence_ms(self):
@@ -38,6 +42,10 @@ def charger(chemin=None):
         and config.frequence in FREQUENCES
         and config.bloc in BLOCS
         and config.periodes in PERIODES
+        and isinstance(config.entree, bool)
+        and isinstance(config.midi_entree, str)
+        and isinstance(config.midi_sortie, str)
+        and config.midi_canal in range(17)
     )
     return config if valide else ConfigAudio()
 

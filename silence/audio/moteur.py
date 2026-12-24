@@ -19,32 +19,29 @@ class Mesures:
 
 def compiler():
     """Compile la boucle à l'avance, pour que le premier son parte sans attente."""
-    melange, s16, s32, octets, ts = noyau.tampons(8, 2)
-    # Une erreur est renvoyée dès la première écriture : pcm vaut 0 et commandes demande l'arrêt.
-    noyau.son_de_test(np.zeros(3), np.zeros(3), 48000.0, melange, 8, True)
-    noyau.charge(np.zeros((1, 4)), 1, 8, 48000.0)
-    noyau.convertir(melange, 8, 2, alsa.S16, s16, s32, octets)
-    noyau.boucle.compile(_signature())
-
-
-def _signature():
     from numba import typeof
 
-    m, s16, s32, octets, ts = (typeof(t) for t in noyau.tampons(8, 2))
-    i64, f64 = typeof(1), typeof(1.0)
-    vecteur, entiers, voix = typeof(np.zeros(1)), typeof(np.zeros(1, np.int64)), typeof(np.zeros((1, 1)))
-    return (i64, i64, i64, i64, i64, f64, entiers, vecteur, entiers, vecteur, voix, m, s16, s32, octets, ts)
+    noyau.traiter(noyau.creer_etat(64), 64, 48000.0, 0.0, True)
+    entier, reel = typeof(1), typeof(1.0)
+    paquet = typeof(noyau.tampons(8, 2))
+    noyau.boucle.compile((entier,) * 8 + (reel, typeof(noyau.creer_etat(64)), paquet, paquet))
 
 
 class Moteur:
+    """Le fil audio et les tableaux qu'il partage avec Python."""
+
     def __init__(self):
-        self.reglages = np.zeros(noyau.NB_REGLAGES)
-        self.reglages[noyau.R_FREQ] = 440.0
-        self._commandes = np.zeros(noyau.NB_COMMANDES, np.int64)
-        self._mesures = np.zeros(noyau.NB_MESURES, np.int64)
+        self.etat = noyau.creer_etat()
         self._fil = None
         self.flux = None
+        self.flux_entree = None
         self.priorite = ""
+        self.frequence = 48000
+        self._verrou = threading.Lock()  # entre fils Python seulement
+
+    @property
+    def reglages(self):
+        return self.etat.reglages
 
     @property
     def actif(self):
@@ -52,25 +49,81 @@ class Moteur:
 
     @property
     def erreur(self):
-        code = int(self._mesures[noyau.M_ERREUR])
+        code = int(self.etat.mesures[noyau.M_ERREUR])
         return alsa.message_erreur(code) if code else ""
+
+    @property
+    def position(self):
+        """Nombre d'échantillons calculés depuis la création du moteur."""
+        return int(self.etat.mesures[noyau.M_ECHANTILLONS])
+
+    @property
+    def cretes(self):
+        return float(self.etat.maitre[2]), float(self.etat.maitre[3])
 
     def regler_son(self, frequence=None, gauche=None, droite=None):
         for indice, valeur in ((noyau.R_FREQ, frequence), (noyau.R_GAUCHE, gauche), (noyau.R_DROITE, droite)):
             if valeur is not None:
                 self.reglages[indice] = valeur
 
-    def demarrer(self, config, voix=0):
-        """Ouvre la sortie et lance le fil. Lève ErreurAudio si la carte refuse."""
+    def regler_volume(self, gain):
+        self.reglages[noyau.R_VOLUME] = gain
+
+    def envoyer(self, source, genre, canal, note, level, temps=0):
+        """Dépose un événement dans une file. Renvoie False si elle est pleine."""
+        e = self.etat
+        with self._verrou:
+            i = int(e.ecrits[source])
+            if i - e.lus[source] >= noyau.CAPACITE:
+                return False
+            e.anneaux[source, i % noyau.CAPACITE] = (
+                temps, genre, canal, note, level, e.commandes[noyau.C_GENERATION])
+            e.ecrits[source] = i + 1  # en dernier : la boucle ne lit que ce qui est complet
+        return True
+
+    def annuler_notes(self):
+        """Oublie les notes prévues par le pilote et relâche celles qui sonnent."""
+        with self._verrou:
+            self.etat.commandes[noyau.C_GENERATION] += 1
+
+    def demarrer(self, config, voix=0, avant=None):
+        """Ouvre la carte et lance le fil. Lève ErreurAudio si elle refuse.
+
+        `avant(frequence)` est appelé juste avant le premier bloc.
+        """
         self.arreter()
-        self.flux = flux = alsa.ouvrir(config)
-        self._mesures[:] = 0
-        self._commandes[noyau.C_MARCHE] = 1
-        self._commandes[noyau.C_VOIX] = min(voix, noyau.VOIX_MAX)
+        flux = alsa.ouvrir(config)
+        entree = None
+        try:
+            if config.entree:
+                entree = alsa.ouvrir(config, capture=True)
+                if entree.frequence != flux.frequence:
+                    raise alsa.ErreurAudio("L'entrée et la sortie n'ont pas la même fréquence.")
+                alsa.lier(flux, entree)
+            self.frequence = flux.frequence
+            if avant:
+                avant(flux.frequence)
+        except BaseException:
+            flux.fermer()
+            if entree:
+                entree.fermer()
+            raise
+        self.flux, self.flux_entree = flux, entree
+        e = self.etat
+        for case in (noyau.M_BLOCS, noyau.M_COUPURES, noyau.M_RETARDS, noyau.M_CALCUL_NS,
+                     noyau.M_CALCUL_MAX_NS, noyau.M_ERREUR):
+            e.mesures[case] = 0
+        e.mesures[noyau.M_LATENCE] = int(1e9 * flux.tampon / flux.frequence)
+        e.capture[:] = 0
+        e.maitre[0] = 0  # le volume monte en douceur
+        e.lus[noyau.SOURCE_CLAVIER:] = e.ecrits[noyau.SOURCE_CLAVIER:]
+        e.commandes[noyau.C_MARCHE] = 1
+        e.commandes[noyau.C_VOIX] = min(voix, noyau.VOIX_MAX)
+        lecture = entree or flux
         arguments = (
-            flux.pcm, flux.bloc, flux.tampon, flux.canaux, flux.format, float(flux.frequence),
-            self._commandes, self.reglages, self._mesures, np.zeros(3), np.zeros((noyau.VOIX_MAX, 4)),
-            *noyau.tampons(flux.bloc, flux.canaux),
+            flux.pcm, flux.bloc, flux.tampon, flux.canaux, flux.format,
+            entree.pcm if entree else 0, lecture.canaux, lecture.format, float(flux.frequence), e,
+            noyau.tampons(flux.bloc, flux.canaux), noyau.tampons(flux.bloc, lecture.canaux),
         )
         pret = threading.Event()
 
@@ -84,19 +137,40 @@ class Moteur:
         pret.wait(5)
 
     def arreter(self):
-        self._commandes[noyau.C_MARCHE] = 0
+        self.etat.commandes[noyau.C_MARCHE] = 0
         if self._fil is not None:
             self._fil.join(5)
             if self._fil.is_alive():
                 # Fermer la sortie sous une boucle qui l'utilise ferait planter le programme.
                 raise alsa.ErreurAudio("Le fil audio ne répond plus. Redémarre le programme.")
             self._fil = None
-        if self.flux:
-            self.flux.fermer()
-            self.flux = None
+        for flux in (self.flux_entree, self.flux):
+            if flux:
+                flux.fermer()
+        self.flux = self.flux_entree = None
+
+    def calculer(self, nb, frequence=48000, bloc=256):
+        """Calcule `nb` échantillons sans carte son, aussi vite que possible."""
+        if self.actif:
+            raise RuntimeError("Le moteur joue déjà.")
+        self.frequence = frequence
+        sortie = np.zeros((nb, 2))
+        for debut in range(0, nb, bloc):
+            n = min(bloc, nb - debut)
+            noyau.traiter(self.etat, n, float(frequence), 1e9 * self.position / frequence, False)
+            sortie[debut:debut + n] = self.etat.melange[:n]
+        return sortie
+
+    def attendre_plan(self):
+        """Attend que la boucle ait quitté l'ancien plan. Un bloc au plus."""
+        limite = time.monotonic() + 2
+        while self.actif and self.etat.mesures[noyau.M_PLAN_VU] != self.etat.commandes[noyau.C_PLAN]:
+            if time.monotonic() > limite:
+                return
+            time.sleep(0.0005)
 
     def mesures(self):
-        m = self._mesures.copy()
+        m = self.etat.mesures.copy()
         if not self.flux or not m[noyau.M_BLOCS]:
             return Mesures()
         duree_bloc = 1e9 * self.flux.bloc / self.flux.frequence

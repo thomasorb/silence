@@ -43,6 +43,7 @@ def _declarer(nom, *arguments, retour=c_int):
     return fonction
 
 
+_lier = _declarer("snd_pcm_link", c_void_p, c_void_p)
 _strerror = _declarer("snd_strerror", c_int, retour=c_char_p)
 _open = _declarer("snd_pcm_open", POINTER(c_void_p), c_char_p, c_int, c_int)
 _close = _declarer("snd_pcm_close", c_void_p)
@@ -84,7 +85,7 @@ def _muet(fichier, ligne, fonction, erreur, message):
 _lib.snd_lib_error_set_handler.argtypes = [c_void_p]
 _lib.snd_lib_error_set_handler(_muet.address)
 
-_LECTURE, _NON_BLOQUANT, _ENTRELACE = 0, 1, 3
+_LECTURE, _CAPTURE, _NON_BLOQUANT, _ENTRELACE = 0, 1, 1, 3
 S16, S32, S24_3 = 2, 10, 32  # SND_PCM_FORMAT_S16_LE, S32_LE, S24_3LE
 FORMATS = {S32: "32 bits", S24_3: "24 bits", S16: "16 bits"}
 
@@ -137,8 +138,10 @@ def sorties_partagees():
     return []
 
 
-def sorties_directes(racine="/proc/asound"):
+def sorties_directes(racine="/proc/asound", sens="playback"):
     """Une sortie par prise de lecture, désignée par l'identifiant de la carte.
+
+    Avec sens="capture", donne les entrées.
 
     Le numéro de carte change selon l'ordre de branchement, pas son identifiant.
     """
@@ -155,7 +158,7 @@ def sorties_directes(racine="/proc/asound"):
     resultat = []
     for ligne in prises.splitlines():
         trouve = re.match(r"(\d+)-(\d+): (.*)", ligne)
-        if not trouve or "playback" not in ligne or int(trouve[1]) not in noms:
+        if not trouve or sens not in ligne or int(trouve[1]) not in noms:
             continue
         ident, titre = noms[int(trouve[1])]
         prise = trouve[3].split(" : ")[0].strip()
@@ -170,6 +173,17 @@ def sorties_directes(racine="/proc/asound"):
 
 def lister_sorties():
     return sorties_directes() + sorties_partagees()
+
+
+def entree_de(sortie):
+    """Entrée audio de la même carte, ou "" si elle n'en a pas.
+
+    Deux cartes différentes n'ont pas la même horloge et se décaleraient.
+    """
+    if not sortie.startswith("hw:"):
+        return sortie
+    carte = sortie.split(",")[0]
+    return next((e.nom for e in sorties_directes(sens="capture") if e.nom.split(",")[0] == carte), "")
 
 
 @dataclass
@@ -193,18 +207,21 @@ class Flux:
             self.pcm = 0
 
 
-def ouvrir(config):
-    """Ouvre la sortie au plus près des réglages demandés."""
+def ouvrir(config, capture=False):
+    """Ouvre la sortie (ou l'entrée) au plus près des réglages demandés."""
+    nom = entree_de(config.sortie) if capture else config.sortie
+    if not nom:
+        raise ErreurAudio("Cette carte n'a pas d'entrée audio. Décoche l'entrée dans les réglages audio.")
     pcm = c_void_p()
     # Ouverture non bloquante : une carte occupée répond tout de suite.
-    _verifier(_open(byref(pcm), config.sortie.encode(), _LECTURE, _NON_BLOQUANT))
+    _verifier(_open(byref(pcm), nom.encode(), _CAPTURE if capture else _LECTURE, _NON_BLOQUANT))
     hw, sw = c_void_p(), c_void_p()
     try:
         _verifier(_nonblock(pcm, 0))
         _verifier(_hw_malloc(byref(hw)))
         _verifier(_sw_malloc(byref(sw)))
         _verifier(_hw_any(pcm, hw))
-        if config.sortie.startswith("hw:"):
+        if nom.startswith("hw:"):
             _verifier(_hw_resample(pcm, hw, 0))
         _verifier(_hw_access(pcm, hw, _ENTRELACE))
         for fmt in FORMATS:
@@ -225,7 +242,7 @@ def ouvrir(config):
         _verifier(_hw_lire_tampon(hw, byref(tampon)))
         _verifier(_sw_actuel(pcm, sw))
         # La lecture démarre quand le tampon est plein, aussi après une coupure.
-        _verifier(_sw_depart(pcm, sw, tampon.value // bloc.value * bloc.value))
+        _verifier(_sw_depart(pcm, sw, 1 if capture else tampon.value // bloc.value * bloc.value))
         _verifier(_sw_reveil(pcm, sw, bloc.value))
         _verifier(_sw_appliquer(pcm, sw))
     except BaseException:
@@ -237,3 +254,8 @@ def ouvrir(config):
         if sw:
             _sw_free(sw)
     return Flux(pcm.value, freq.value, bloc.value, tampon.value, canaux.value, fmt)
+
+
+def lier(sortie, entree):
+    """Fait démarrer les deux flux au même instant, si la carte le permet."""
+    return _lier(sortie.pcm, entree.pcm) >= 0

@@ -39,7 +39,7 @@ def test_liste_sans_alsa(tmp_path):
 
 def _convertir(valeurs, fmt, canaux=2):
     x = np.array(valeurs, float).reshape(-1, 2)
-    _, s16, s32, octets, _ = noyau.tampons(len(x), canaux)
+    s16, s32, octets = noyau.tampons(len(x), canaux)
     noyau.convertir(x, len(x), canaux, fmt, s16, s32, octets)
     return {alsa.S16: s16, alsa.S32: s32, alsa.S24_3: octets}[fmt]
 
@@ -62,11 +62,13 @@ def test_canaux_supplementaires_muets():
 def test_son_de_test_frequence_et_fondu():
     n, etat, reglages = 48000, np.zeros(3), np.array([440.0, 0.5, 0.0])
     x = np.zeros((n, 2))
+    reglages = np.append(reglages, 1.0)
     noyau.son_de_test(etat, reglages, 48000.0, x, n, False)
     assert np.argmax(np.abs(np.fft.rfft(x[:, 0]))) == 440
     assert x[-4800:, 0].max() == pytest.approx(0.5, abs=1e-3)
     assert not x[:, 1].any()
     assert np.abs(np.diff(x[:, 0])).max() < 0.03  # aucun saut au départ
+    x[:] = 0
     noyau.son_de_test(etat, reglages, 48000.0, x, 2400, True)
     assert abs(x[2399, 0]) < 1e-4
 
@@ -103,3 +105,20 @@ def test_recherche_taille_refusee_par_la_carte():
 def test_sortie_inexistante():
     with pytest.raises(alsa.ErreurAudio, match="introuvable"):
         alsa.ouvrir(cfg.ConfigAudio("hw:CARD=Absente,DEV=0"))
+
+
+@pytest.mark.parametrize("fmt", [alsa.S16, alsa.S32, alsa.S24_3])
+def test_entree_relit_ce_que_la_sortie_ecrit(fmt):
+    x = np.random.default_rng(1).uniform(-1, 1, (32, 2))
+    paquet = noyau.tampons(32, 2)
+    noyau.convertir(x, 32, 2, fmt, *paquet)
+    y = np.zeros((32, 2))
+    noyau.deconvertir(y, 32, 2, fmt, *paquet)
+    assert np.abs(x - y).max() < 1e-4
+
+
+def test_entree_de_la_meme_carte(tmp_path):
+    (tmp_path / "cards").write_text(CARTES)
+    (tmp_path / "pcm").write_text(PRISES)
+    entrees = alsa.sorties_directes(tmp_path, "capture")
+    assert "hw:CARD=UR22mkII,DEV=0" in [e.nom for e in entrees]
