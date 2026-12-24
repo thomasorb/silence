@@ -12,6 +12,9 @@ dependencies = ["numpy", "numba>=0.60", "PyQt6"]
 [project.optional-dependencies]
 dev = ["pytest"]
 
+[project.scripts]
+silence = "silence.__main__:main"
+
 [tool.setuptools.packages.find]
 include = ["silence*"]
 

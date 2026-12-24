@@ -5,14 +5,28 @@ Un DAW modulaire pour Linux, inspiré d'iReal Pro, de Reason et de Reaktor.
 Étape 0 : le socle audio. Le son est calculé par du code compilé avec Numba et
 envoyé directement à ALSA, sans JACK et sans passer par l'interpréteur Python.
 
+## Installer
+
+```bash
+git clone https://github.com/thomasorb/silence ~/silence
+cd ~/silence
+conda create -n silence python=3.13 pip
+conda activate silence
+pip install -e ".[dev]"
+```
+
 ## Lancer
 
 ```bash
-git clone https://github.com/thomasorb/silence
-cd silence
-python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
-.venv/bin/python -m silence
+silence
+```
+
+La commande existe dans l'environnement conda `silence`. Pour l'avoir partout,
+sans activer l'environnement :
+
+```bash
+mkdir -p ~/.local/bin
+ln -s "$(which silence)" ~/.local/bin/silence
 ```
 
 La première ouverture compile le moteur, ce qui prend environ 10 secondes. Les
@@ -41,4 +55,4 @@ Le signal audio va de -1 à 1, et le CV de 0 à 1. Les réglages sont dans
 
 ## Tests
 
-`.venv/bin/pytest`
+`pytest`, dans l'environnement conda.
