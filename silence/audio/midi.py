@@ -177,6 +177,16 @@ def boucle(seq, g, commandes, o, pointeur, tenues, ts, canaux):
     _taire(seq, o, tenues, commandes[F_PORT], commandes)
 
 
+def _arguments(seq, etat, commandes):
+    return (seq, etat, commandes, np.zeros(_TAILLE, np.uint8), np.zeros(1, np.uint64),
+            np.zeros((16, 128), np.int64), np.zeros(2, np.int64), np.zeros((16, 128), np.int64))
+
+
+def compiler():
+    """Compile la boucle à l'avance. Marche arrêtée, elle rend la main sans toucher au séquenceur."""
+    boucle(*_arguments(0, noyau.creer_etat(64), np.zeros(NB_F, np.int64)))
+
+
 @dataclass(frozen=True)
 class Port:
     nom: str  # « appareil:port », gardé dans les réglages
@@ -217,6 +227,7 @@ class Midi:
         if self.actif:
             return
         self.arreter()
+        compiler()  # avant d'ouvrir les ports : une note reçue pendant ce temps serait datée trop tard
         seq = c_void_p()
         code = _ouvrir(byref(seq), b"default", _DUPLEX, _NON_BLOQUANT)
         if code < 0:
@@ -233,9 +244,7 @@ class Midi:
             raise ErreurAudio("Impossible de créer les ports MIDI.")
         c = self._commandes
         c[F_MARCHE], c[F_PORT], c[F_ERREUR] = 1, self._sortie, 0
-        arguments = (seq.value, self.moteur.etat, c, np.zeros(_TAILLE, np.uint8), np.zeros(1, np.uint64),
-                     np.zeros((16, 128), np.int64), np.zeros(2, np.int64), np.zeros((16, 128), np.int64))
-        self._fil = threading.Thread(target=boucle, args=arguments, name="midi", daemon=True)
+        self._fil = threading.Thread(target=boucle, args=_arguments(seq.value, self.moteur.etat, c), name="midi", daemon=True)
         self._fil.start()
 
     def arreter(self):

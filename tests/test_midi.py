@@ -48,6 +48,11 @@ def test_une_note_se_relache_sur_le_canal_ou_elle_a_ete_jouee():
     assert list(a[:, noyau.A_CANAL]) == [3, 3, 5, 5] and (a[:, noyau.A_TEMPS] == 7).all()
 
 
+def test_compiler_ne_demande_pas_de_midi():
+    midi.compiler()
+    assert midi.boucle.signatures
+
+
 @pytest.mark.skipif(not os.access("/dev/snd/seq", os.W_OK), reason="pas de séquenceur ALSA ici")
 def test_boucle_entre_deux_silence():
     """Un premier Silence joue vers un second, sans aucun son."""
@@ -59,9 +64,10 @@ def test_boucle_entre_deux_silence():
         a.regler(sortie=cible.nom)
         assert a.est_branche("sortie")
         ts = np.zeros(2, np.int64)
+        noyau._vers_midi(noyau.creer_etat(64), 0.0, 1, 2, 40, 0.5)  # compilé avant de regarder l'heure
         depart = noyau.maintenant(ts)
         for i in range(20):
-            noyau._vers_midi(a.moteur.etat, depart + i * 10e6, 1, 2, 40 + i, 0.5)
+            noyau._vers_midi(a.moteur.etat, float(depart + i * 10e6), 1, 2, 40 + i, 0.5)
         noyau._vers_midi(a.moteur.etat, depart + 250e6, 4, 0, 0, 0)  # relâche tout
         time.sleep(0.6)
         g = b.moteur.etat
