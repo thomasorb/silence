@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import (
     QProgressBar, QPushButton, QSlider, QVBoxLayout,
 )
 
-from ..audio import alsa, config as cfg, essai, moteur
+from ..audio import alsa, config as cfg, essai, midi, moteur
 
 DUREE_LONGUE = 600
 
@@ -17,6 +17,7 @@ class Preparation(QThread):
 
     def run(self):
         moteur.compiler()
+        midi.compiler()
 
 
 class Travail(QThread):

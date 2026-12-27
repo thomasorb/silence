@@ -81,6 +81,14 @@ class Moteur:
             e.ecrits[source] = i + 1  # en dernier : la boucle ne lit que ce qui est complet
         return True
 
+    def echantillon_entendu(self, instant=None):
+        """Échantillon qui sort des haut-parleurs à cet instant de l'horloge, en ns. Par défaut, maintenant."""
+        if instant is None:
+            if not self.actif:
+                return float(self.position)
+            instant = time.monotonic_ns()
+        return (instant - float(self.etat.mesures[noyau.M_ORIGINE])) * self.frequence / 1e9
+
     def annuler_notes(self):
         """Oublie les notes prévues par le pilote et relâche celles qui sonnent."""
         with self._verrou:
