@@ -4,10 +4,12 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 from test_interface import app, appareil, fenetre  # noqa: F401
 
+from silence.audio import noyau
 from silence.pilote.composition import PAR_TEMPS as T
 from silence.pilote.composition import NoteBoucle
 
 G, D = Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton
+FS = 48000
 MAJ, CTRL, RIEN = Qt.KeyboardModifier.ShiftModifier, Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.NoModifier
 K = Qt.Key
 
@@ -410,3 +412,103 @@ def test_nouvel_instrument_branche_et_joue(c):
         son = max(son, abs(r.moteur.calculer(2048)).max())
         c.fenetre._rafraichir()
     assert son > 0.05
+
+
+# Clavier MIDI
+
+
+class Joueur:
+    """Joue sur le clavier MIDI d'une fenêtre qui avance sans carte son."""
+
+    def __init__(self, f, monkeypatch):
+        self.f, self.m = f, f.moteur
+        f._horloge.stop()
+        f.rack.preparer(FS)
+        lire = f.pilote.lire
+        monkeypatch.setattr(f, "_allumer_si_besoin", lambda: True)
+        monkeypatch.setattr(f.pilote, "lire", lambda **quoi: lire(**{**quoi, "fil": False}))
+        f.decompte.setChecked(False)
+
+    def touche(self, genre, note, level=0.6):
+        self.m.envoyer(noyau.SOURCE_MIDI, genre, 1, note, level, max(1.0, 1e9 * self.m.position / FS))
+        self.f._rafraichir()
+
+    def attendre(self, temps):
+        for _ in range(round(temps * 12)):
+            self.f.pilote.avancer()
+            self.m.calculer(FS // 24, FS)
+            self.f._rafraichir()
+
+
+@pytest.fixture
+def joueur(c, monkeypatch):
+    return Joueur(c.fenetre, monkeypatch)
+
+
+def test_enregistrer_dans_la_boucle_choisie(c, joueur):
+    f, clip = c.fenetre, creer(c, 4)
+    f.basculer_prise()
+    assert f.prise.isChecked() and f.pilote.composition.zone_prise == (4 * T, 8 * T)
+    joueur.attendre(0.25)  # le départ est donné avec un dixième de seconde d'avance
+    joueur.touche(1, 60)
+    joueur.attendre(1)
+    joueur.touche(0, 60)
+    joueur.attendre(4)
+    joueur.touche(1, 64)
+    joueur.attendre(1)
+    f.basculer_prise()  # la note tenue se termine, la lecture continue
+    assert notes(c) == [(0, 1, 60), (1, 1, 64)] and c.edition.boucle == clip.boucle
+    assert not f.prise.isChecked() and f.pilote.en_lecture
+    assert "2 notes enregistrées" in f.etat.text()
+    f.basculer_lecture()
+    f._annuler()
+    assert notes(c) == []
+
+
+def test_enregistrer_sans_boucle_en_ecrit_une(c, joueur):
+    f = c.fenetre
+    c.edition.choisir_piste(c.edition.morceau.pistes[1].id)
+    assert f.canal.currentIndex() == 1 and f.midi._commandes[1] == 2  # les claviers suivent la piste
+    f.basculer_prise()
+    joueur.attendre(2.25)
+    joueur.touche(1, 40)
+    joueur.attendre(4)
+    f.basculer_lecture()  # arrêter la lecture termine aussi la prise
+    assert places(c, 1) == [(0, 8)] and notes(c) == [(2, 4, 40)] and not f.prise.isChecked()
+    f.changer_mode("grille")
+    assert f.canal.isEnabled() and f.midi._commandes[1] == f.config.midi_canal
+    assert f.prise.isHidden() and not f.style_.isHidden()
+
+
+def test_ecrire_pas_a_pas(c, p, joueur):  # noqa: F811
+    c.pas[1].click()
+    p.curseur = (c.edition.morceau.pistes[0].id, T)
+    for n in (60, 64, 67):
+        joueur.touche(1, n)
+    for n in (60, 64):
+        joueur.touche(0, n)
+    assert p.curseur[1] == T
+    joueur.touche(0, 67)
+    c.edition.regler_valeur(base=T // 2)
+    joueur.touche(1, 72, 0.9)
+    joueur.touche(0, 72)
+    m = c.edition.morceau
+    ecrites = [(n.debut / T, n.duree / T, n.note) for n in m.boucles[0].notes]
+    assert ecrites == [(1, 1, 60), (1, 1, 64), (1, 1, 67), (2, 0.5, 72)] and p.curseur[1] == 2.5 * T
+    assert m.boucles[0].notes[-1].level == pytest.approx(0.9)
+    QTest.keyClick(p, K.Key_Backspace)
+    QTest.keyClick(p, K.Key_Backspace)  # l'accord s'efface d'un coup
+    assert not c.edition.morceau.boucles[0].notes and p.curseur[1] == T
+    c.pas[0].click()
+    joueur.touche(1, 60)
+    assert not c.edition.morceau.boucles[0].notes
+
+
+def test_caler_des_notes(c):
+    creer(c)
+    b = c.edition.boucle
+    c.edition.composition.changer(c.edition.morceau.changer_notes(b, neuves=[NoteBoucle(50, 40, 60), NoteBoucle(380, 10, 62)]))
+    c.edition.choisir_notes({(b, n) for n in c.edition.morceau.boucle(b).notes})
+    c.rouleau.setFocus()
+    QTest.keyClick(c.rouleau, K.Key_Q)
+    assert notes(c) == [(1, 1, 60), (3, 1, 62)]

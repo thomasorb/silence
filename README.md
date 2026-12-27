@@ -109,6 +109,29 @@ La clé de chaque piste se choisit dans l'arrangement : clic droit sur son nom,
 Écriture. Une portée porte une seule voix : quand deux notes se chevauchent, la
 plus longue s'écrit en notes liées.
 
+### Enregistrer au clavier
+
+En mode Boucles ou Partition, le clavier MIDI et le clavier à l'écran jouent la
+piste choisie, sans changer de canal. Le clavier MIDI se choisit dans Audio,
+Réglages audio et MIDI.
+
+| Geste | Effet |
+|---|---|
+| ● Enregistrer (Ctrl+E) à l'arrêt | Lance la lecture, et écrit ce que tu joues |
+| ● Enregistrer pendant la lecture | Commence ou termine la prise sans rien arrêter |
+| Avec une boucle choisie | Elle tourne, et chaque tour s'ajoute au précédent |
+| Sans boucle choisie | Enregistre à la suite, depuis le début de lecture ou le repère de la partition |
+| Ctrl+Z | Retire toute la prise |
+
+Le menu ▾ règle la grille où se posent les notes (la double croche au départ),
+ou garde exactement ce qui est joué, et coupe le métronome. La touche Q pose après
+coup les notes choisies sur la grille de la valeur courante. La latence de la carte
+est compensée, et la pédale allonge les notes.
+
+Pour écrire sans jouer en mesure, enfonce « Écrire au clavier MIDI » au-dessus
+d'une portée : à l'arrêt, chaque note ou accord s'écrit au repère orange, de la
+valeur choisie. R laisse un silence et Retour arrière efface le dernier accord.
+
 ## Le rack
 
 | Geste | Effet |

@@ -39,6 +39,7 @@ class Pilote:
         self._fil = None
         self._fin = threading.Event()
         self.en_lecture = False
+        self._departs = []  # (temps, tour, mesure ou tic)
 
     def charger(self, grille):
         self.arreter()
@@ -76,7 +77,7 @@ class Pilote:
             return
         self._musiciens = None if self.compose else Musiciens(self.grille, self.style, self.graine, self.tempo)
         self._attente, self._ordre = [], 0  # tas de (temps, ordre, genre, canal, note, level)
-        self._departs = []  # (temps, tour, mesure)
+        self._departs = []
         self._tour, self._suite, self._ecrit = 0, 0.0, 0.0
         depart = self.moteur.position + int(0.1 * self.moteur.frequence)
         self._ancres = [(0.0, float(depart), self.tempo)]  # (temps, échantillon, tempo)
@@ -167,7 +168,7 @@ class Pilote:
         while self._suite is not None and self._suite <= limite:
             morceau, debut, fin = self.composition.etendue()
             if self._place >= fin:
-                if 0 < self.tours <= self._tour:
+                if 0 < self.tours <= self._tour and not self.composition.enregistre:
                     self._terme, self._suite = self._suite, None
                     return
                 self._place = debut
@@ -177,6 +178,10 @@ class Pilote:
             for e, canal in morceau.a_jouer(self._place, jusque):
                 a, b = morceau.swinguer(e.debut), morceau.swinguer(min(e.fin, fin))
                 self._ajouter(depart + a - place / PAR_TEMPS, max(0.02, b - a), canal, e.note.note, e.note.level)
+            if self.composition.enregistre and self.composition.metronome:
+                for t in range(-(-self._place // PAR_TEMPS) * PAR_TEMPS, jusque, PAR_TEMPS):
+                    level = 0.35 if t % morceau.mesure else 0.6
+                    self._ajouter(depart + (t - place) / PAR_TEMPS, 0.2, CANAL_BATTERIE, RIMSHOT, level)
             self._place = jusque
             self._suite = depart + (jusque - place) / PAR_TEMPS
 
@@ -195,6 +200,28 @@ class Pilote:
     def _temps(self, echantillon):
         t0, e0, tempo = next(a for a in reversed(self._ancres) if a[1] <= echantillon or a is self._ancres[0])
         return t0 + (echantillon - e0) * tempo / 60 / self.moteur.frequence
+
+    def temps_entendu(self, instant=None):
+        """Temps de transport qui s'entend à cet instant de l'horloge, ou None si rien n'a joué."""
+        with self._verrou:
+            if not self.compose or not self._departs:
+                return None
+            return self._temps(self.moteur.echantillon_entendu(instant))
+
+    def tic_a(self, temps, elan=0):
+        """Place dans la composition d'un temps de transport.
+
+        Pendant le décompte, None, sauf dans les derniers `elan` tics, qui comptent pour le départ.
+        """
+        with self._verrou:
+            i = bisect_right(self._departs, (temps, float("inf"), 0)) - 1
+            while i + 1 < len(self._departs) and (i < 0 or self._departs[i][1] == 0):
+                i += 1  # avant le premier tour
+            if i < 0 or not self._departs[i][1]:
+                return None
+            debut, _, place = self._departs[i]
+            tic = place + (temps - debut) * PAR_TEMPS
+            return None if tic < place - elan else max(place, tic)
 
     def position(self):
         """Position entendue en ce moment, ou None à l'arrêt."""

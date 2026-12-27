@@ -37,7 +37,7 @@ C_MARCHE, C_VOIX, C_PLAN, C_GENERATION, NB_COMMANDES = 0, 1, 2, 3, 4
 R_FREQ, R_GAUCHE, R_DROITE, R_VOLUME, NB_REGLAGES = 0, 1, 2, 3, 4
 # Mesures écrites par la boucle, lues par l'interface.
 (M_BLOCS, M_COUPURES, M_RETARDS, M_CALCUL_NS, M_CALCUL_MAX_NS, M_ERREUR, M_PLAN_VU,
- M_ECHANTILLONS, M_REPARATIONS, M_GENERATION, M_LATENCE, NB_MESURES) = range(12)
+ M_ECHANTILLONS, M_REPARATIONS, M_GENERATION, M_LATENCE, M_ORIGINE, NB_MESURES) = range(13)
 # Description d'un appareil dans un plan.
 (N_GENRE, N_ADRESSE, N_NB_E, N_NB_E_NOYAU, N_NB_S, N_LIGNE_S, N_NB_P, N_CIBLES, N_POSITIONS, N_META, N_NB_Z, N_Z,
  N_NB_M, N_M, N_CANAL, N_NOTES, N_CABLE_DEBUT, N_CABLE_FIN, NB_N) = range(19)
@@ -333,6 +333,8 @@ def traiter(g, n, frequence, instant, silence):
     """Calcule `n` échantillons du rack dans g.melange."""
     plan = g.commandes[C_PLAN]
     g.mesures[M_PLAN_VU] = plan
+    # Heure à laquelle l'échantillon 0 se serait entendu : relie l'horloge aux échantillons en une seule écriture.
+    g.mesures[M_ORIGINE] = int(instant - g.mesures[M_ECHANTILLONS] * 1e9 / frequence)
     for i in range(n):
         g.melange[i, 0] = g.melange[i, 1] = 0.0
     debut = 0

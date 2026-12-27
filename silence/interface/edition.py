@@ -207,6 +207,17 @@ class Edition(QObject):
                 return note + dn
         self.changer_choisies(lambda _, n: replace(n, debut=n.debut + dt, note=monter(n.note)), m, notes)
 
+    def caler_choisies(self):
+        """Pose les notes choisies sur la grille de la valeur courante."""
+        pas, m = self.valeur.pas, self.morceau
+
+        def caler(b, n):
+            debut = min(round(n.debut / pas), (m.boucle(b).duree - 1) // pas) * pas
+            return replace(n, debut=debut, duree=max(1, round(n.duree / pas)) * pas)
+
+        self.changer_choisies(caler)
+        self.composition.valider()
+
     def _hauteur_de_son(self, note):
         return list(self.sons(self.piste)).index(note) if note in self.sons(self.piste) else note
 
@@ -231,6 +242,8 @@ class Edition(QObject):
             self.regler_valeur(pointee=not self.valeur.pointee)
         elif not ctrl and touche == Qt.Key.Key_T:
             self.regler_valeur(triolet=not self.valeur.triolet)
+        elif self.notes and not ctrl and touche == Qt.Key.Key_Q:
+            self.caler_choisies()
         elif self.notes and touche in DEMI_TONS:
             pas = 12 if maj and not self.est_batterie(self.piste_des_notes(self.notes, self.morceau)) else 1
             self.deplacer_choisies(0, DEMI_TONS[touche] * pas)

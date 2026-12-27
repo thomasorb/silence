@@ -74,7 +74,11 @@ class VuePartition(QWidget):
         self.tete = None
         self.curseur = None  # (piste, tic) : où s'écrit la prochaine lettre
         self._derniere = None  # dernière hauteur écrite, pour rester dans le même octave
-        self._tapees = []  # (instant, source) des notes écrites au clavier
+        self._tapees = []  # (instant, sources) des notes et des accords écrits au clavier
+        self._tenues = set()  # touches enfoncées pendant l'écriture pas à pas : elles forment un accord
+        self._accord = None  # le morceau après la dernière note de cet accord
+        self._curseur_visible = False  # même sans le focus
+        self._boucle_vue = None
         self._geste = self._cadre = self._survol = None
         self.systemes, self.portees, self.tetes, self.figures = [], [], [], {}
         self.setMouseTracking(True)
@@ -107,6 +111,9 @@ class VuePartition(QWidget):
     def actualiser(self):
         if self.curseur and not self.edition.morceau.piste(self.curseur[0]):
             self.curseur = None
+        if self.boucle_seule and self.edition.boucle != self._boucle_vue:
+            self._boucle_vue, self._tapees = self.edition.boucle, []
+            self.curseur = (self.edition.piste, 0) if self._curseur_visible else None
         if self.isVisible():
             self._composer()
             self.update()
@@ -460,7 +467,7 @@ class VuePartition(QWidget):
             s, x = place
             q.setPen(QPen(theme.couleur(TETE), 1.5))
             q.drawLine(QPointF(x, s.lignes[0] - 5.5 * e), QPointF(x, s.lignes[-1] + 1.5 * e))
-        if self.curseur and self.hasFocus() and (place := self._ou_est(self.curseur[1])):
+        if self.curseur and (self.hasFocus() or self._curseur_visible) and (place := self._ou_est(self.curseur[1])):
             s, x = place
             rangs = [i for i, p in enumerate(self.portees) if p.piste.id == self.curseur[0]]
             if rangs:
@@ -684,9 +691,45 @@ class VuePartition(QWidget):
         ed.composition.changer(m)
         ed.choisir_notes({source}, True)
         ed.ecouter(piste, hauteur)
-        self._tapees.append((t, source))
+        self._tapees.append((t, {source}))
         self._derniere = hauteur
         self._avancer(ed.valeur.duree)
+
+    def montrer_curseur(self, visible):
+        """Garde à l'écran le repère où s'écrit la prochaine note, et en pose un s'il n'y en a pas."""
+        self._curseur_visible, self._tenues = visible, set()
+        if visible and not self.curseur and self.edition.piste is not None:
+            self.curseur = (self.edition.piste, 0)
+        self.update()
+
+    def entrer(self, note, level):
+        """Écrit une note jouée au clavier MIDI. Les touches enfoncées ensemble font un accord.
+
+        Un level nul relâche la touche. Le repère avance quand toutes sont relâchées.
+        """
+        ed = self.edition
+        if not level:
+            if note in self._tenues:
+                self._tenues.remove(note)
+                if not self._tenues and self.curseur:
+                    self._avancer(ed.valeur.duree)
+            return
+        if self._geste or ed.composition.en_geste or not self.systemes or ed.piste is None:
+            return
+        if not self.curseur or self.curseur[0] != ed.piste:
+            self.curseur = (ed.piste, self.curseur[1] if self.curseur else 0)
+        piste, t = self.curseur
+        suite = bool(self._tenues) and ed.composition.garde is self._accord
+        m, source = self._ecrire(ed.morceau, piste, t, note, level=level)
+        ed.composition.changer(m, suite)
+        self._accord = ed.composition.garde
+        self._tenues.add(note)
+        sources = {source}
+        if suite and self._tapees:
+            sources |= self._tapees.pop()[1]
+        self._tapees.append((t, sources))
+        ed.choisir_notes(sources, True)
+        self._derniere = note
 
     def _avancer(self, dt):
         self.curseur = (self.curseur[0], max(0, self.curseur[1] + dt))
@@ -746,11 +789,11 @@ class VuePartition(QWidget):
         elif self.curseur and e.key() in (K.Key_R, K.Key_0):
             ed.choisir_notes(())
             self._avancer(ed.valeur.duree)
-        elif e.key() == K.Key_Backspace and self._tapees and ed.notes == {self._tapees[-1][1]}:
-            t, source = self._tapees.pop()
+        elif e.key() == K.Key_Backspace and self._tapees and ed.notes == self._tapees[-1][1]:
+            t, sources = self._tapees.pop()
             self.curseur = (self.curseur[0], t)
-            ed.supprimer_notes([source])
-            ed.choisir_notes({self._tapees[-1][1]} if self._tapees else (), True)
+            ed.supprimer_notes(sources)
+            ed.choisir_notes(self._tapees[-1][1] if self._tapees else (), True)
         elif self.curseur and not ed.notes and e.key() in (K.Key_Left, K.Key_Right):
             self._avancer(ed.valeur.pas if e.key() == K.Key_Right else -ed.valeur.pas)
         elif not ed.touche_de_note(e):

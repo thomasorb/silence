@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import (
 
 from ..pilote.accompagnement import CANAL_BATTERIE
 from ..pilote.composition import PAR_TEMPS, SWING_MAX, SWING_MIN
+from ..dsp import JOUE, RELACHE
 from ..rack import ErreurRack
 from . import theme
 from .edition import VALEURS, Edition, icone
@@ -79,6 +80,7 @@ class Composeur(QWidget):
         super().__init__(parent)
         self.setObjectName("fond")
         self.rack, self._sons = rack, (None, {})
+        self.pas_a_pas = False  # à l'arrêt, le clavier MIDI écrit sur la portée
         self.edition = Edition(composition, self)
         self.edition.sons = self._sons_de
         self.rack_change = lambda: None
@@ -208,11 +210,14 @@ class Composeur(QWidget):
         self.seule = bouton("Écouter la boucle seule", self.edition.ecouter_seule,
                             "La lecture fait tourner cette boucle au lieu de tout le morceau.", True)
         self.vues = [bouton("Piano roll", cochable=True), bouton("Portée", cochable=True)]
-        self._groupe_vues = groupe_exclusif(self, self.vues, self.editeurs.setCurrentIndex)
+        self._groupe_vues = groupe_exclusif(self, self.vues, self._changer_vue)
         ligne.addWidget(self.nom_boucle)
         ligne.addWidget(self.longueur)
         ligne.addWidget(self.seule)
         ligne.addStretch(1)
+        self.pas = [self._bouton_pas_a_pas()]
+        self.pas[0].hide()
+        ligne.addWidget(self.pas[0])
         for b in self.vues:
             ligne.addWidget(b)
         return barre
@@ -227,9 +232,60 @@ class Composeur(QWidget):
         ligne.addWidget(bouton("Ajouter une piste", lambda: self._menu_piste(
             self.choix_piste.mapToGlobal(self.choix_piste.rect().bottomRight()))))
         ligne.addStretch(1)
+        self.pas.append(self._bouton_pas_a_pas())
+        ligne.addWidget(self.pas[1])
         return barre
 
+    def _bouton_pas_a_pas(self):
+        return bouton("Écrire au clavier MIDI", self.ecrire_pas_a_pas, "À l'arrêt, chaque note ou accord joué s'écrit au repère orange, "
+                      "de la valeur choisie, puis le repère avance.", True)
+
+    # Écrire et enregistrer depuis un clavier
+
+    def ecrire_pas_a_pas(self, actif):
+        self.pas_a_pas = actif
+        for b in self.pas:
+            b.setChecked(actif)
+        for vue in (self.portee, self.partition):
+            vue.montrer_curseur(actif)
+        vue = self._vue_portee()
+        if actif and vue:
+            vue.setFocus()
+
+    def _vue_portee(self):
+        """La portée à l'écran, ou None si on voit le piano roll."""
+        return self.partition if self.pages.currentIndex() else self.portee if self.editeurs.currentIndex() else None
+
+    def entrer(self, genre, _, note, level):
+        """Une note jouée au clavier pendant l'arrêt."""
+        vue = self._vue_portee()
+        if genre == JOUE and self.pas_a_pas and vue:
+            vue.entrer(note, level)
+        elif genre == RELACHE:  # la touche a pu être enfoncée avant qu'on change de vue
+            self.portee.entrer(note, 0.0)
+            self.partition.entrer(note, 0.0)
+
+    def ou_enregistrer(self):
+        """(passage à faire tourner ou None, départ ou None) selon ce qu'on a choisi à l'écran."""
+        ed, m = self.edition, self.edition.morceau
+        if ed.composition.seule or ed.composition.zone:
+            return None, None
+        if self.pages.currentIndex():
+            curseur = self.partition.curseur
+            return None, curseur[1] // m.mesure * m.mesure if curseur else None
+        clips = [m.clip(c) for c in ed.clips]
+        if not clips:
+            return None, None
+        debut, fin = min(c.debut for c in clips), max(c.fin for c in clips)
+        if len(clips) == 1:  # une seule fois la boucle : on l'entend revenir, et tout ce qu'on joue y entre
+            fin = min(fin, debut + m.boucle(clips[0].boucle).duree)
+        return (debut, fin), debut
+
     # Affichage
+
+    def _changer_vue(self, rang):
+        self.editeurs.setCurrentIndex(rang)
+        self.pas[0].setVisible(bool(rang))
 
     def montrer(self, mode):
         """« boucles » ou « partition »."""

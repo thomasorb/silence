@@ -57,12 +57,22 @@ F_MARCHE, F_CANAL, F_PORT, F_RECUS, F_ENVOYES, F_ERREUR, NB_F = 0, 1, 2, 3, 4, 5
 
 
 @njit(nogil=True, cache=True)
-def decoder(o, canal_impose, g):
-    """Dépose un événement ALSA dans la file MIDI du moteur. Renvoie False s'il est ignoré."""
+def decoder(o, canal_impose, g, instant, canaux):
+    """Dépose un événement ALSA dans la file MIDI du moteur. Renvoie False s'il est ignoré.
+
+    `instant` est l'heure de réception. `canaux` retient où chaque note a été
+    jouée : elle s'y relâche, même si le canal imposé a changé entre-temps.
+    """
     genre, canal = o[0], int(o[16]) + 1
     if genre == _SE_JOUE or genre == _SE_RELACHE:
         note, level = float(o[17]), o[18] / 127.0
         sorte = JOUE if genre == _SE_JOUE and o[18] > 0 else RELACHE
+        place = canaux[o[16] & 15]
+        if sorte == JOUE:
+            place[o[17] & 127] = canal_impose if canal_impose else canal
+        elif place[o[17] & 127]:
+            canal_impose = place[o[17] & 127]
+            place[o[17] & 127] = 0
     elif genre == _SE_CONTROLEUR:
         note, level, sorte = float(o[20]), o[24] / 127.0, CONTROLEUR
         if note == 120 or note == 123:
@@ -78,7 +88,7 @@ def decoder(o, canal_impose, g):
     if i - g.lus[s] >= noyau.CAPACITE:
         return False
     ligne = g.anneaux[s, i % noyau.CAPACITE]
-    ligne[noyau.A_TEMPS] = 0.0
+    ligne[noyau.A_TEMPS] = instant
     ligne[noyau.A_TYPE] = sorte
     ligne[noyau.A_CANAL] = canal_impose if canal_impose else canal
     ligne[noyau.A_NOTE] = note
@@ -130,7 +140,7 @@ def _taire(seq, o, tenues, port, commandes):
 
 
 @njit(nogil=True, cache=True)
-def boucle(seq, g, commandes, o, pointeur, tenues, ts):
+def boucle(seq, g, commandes, o, pointeur, tenues, ts, canaux):
     lu = g.midi_ecrit[0]
     while commandes[F_MARCHE]:
         while True:
@@ -139,7 +149,8 @@ def boucle(seq, g, commandes, o, pointeur, tenues, ts):
                 continue
             if r < 0 or pointeur[0] == 0:
                 break
-            if decoder(carray(noyau._pointeur(pointeur[0]), (_TAILLE,), np.uint8), commandes[F_CANAL], g):
+            if decoder(carray(noyau._pointeur(pointeur[0]), (_TAILLE,), np.uint8), commandes[F_CANAL], g,
+                       noyau.maintenant(ts), canaux):
                 commandes[F_RECUS] += 1
         if r < 0 and r != _EAGAIN:
             commandes[F_ERREUR] = r
@@ -223,7 +234,7 @@ class Midi:
         c = self._commandes
         c[F_MARCHE], c[F_PORT], c[F_ERREUR] = 1, self._sortie, 0
         arguments = (seq.value, self.moteur.etat, c, np.zeros(_TAILLE, np.uint8), np.zeros(1, np.uint64),
-                     np.zeros((16, 128), np.int64), np.zeros(2, np.int64))
+                     np.zeros((16, 128), np.int64), np.zeros(2, np.int64), np.zeros((16, 128), np.int64))
         self._fil = threading.Thread(target=boucle, args=arguments, name="midi", daemon=True)
         self._fil.start()
 
@@ -272,6 +283,10 @@ class Midi:
         self._voulu = {"entree": entree, "sortie": sortie}
         self._commandes[F_CANAL] = canal
         self.surveiller()
+
+    def imposer_canal(self, canal):
+        """Envoie les prochaines notes reçues sur ce canal. 0 : garder celui du clavier."""
+        self._commandes[F_CANAL] = canal
 
     def surveiller(self):
         """Branche ou rebranche les ports choisis. À appeler de temps en temps."""

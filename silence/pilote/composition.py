@@ -17,6 +17,7 @@ NB_COULEURS = 8
 CLES = {"sol": "Clé de sol", "fa": "Clé de fa", "piano": "Piano, deux portées", "batterie": "Batterie"}
 SWING_MIN, SWING_MAX = 0.5, 0.75
 _HISTOIRE_MAX = 300
+_SANS_FIN = 1 << 40
 
 _numeros = itertools.count(1)
 
@@ -471,6 +472,9 @@ class Composition:
     depart: int = 0  # où commence la lecture
     zone: tuple = None  # (début, fin) à faire tourner, ou None pour tout le morceau
     seule: tuple = None  # (boucle, piste) à écouter seule, ou None
+    enregistre: bool = False  # une prise est en cours : le morceau s'allonge tant qu'on joue
+    zone_prise: tuple = None  # passage qui tourne pendant la prise
+    metronome: bool = True  # pendant une prise
 
     def __post_init__(self):
         self._garde = self.morceau
@@ -482,29 +486,35 @@ class Composition:
         """Le morceau d'avant le geste en cours."""
         return self._garde
 
+    @property
+    def en_geste(self):
+        return self.morceau is not self._garde
+
     def essayer(self, morceau):
         """Montre et joue un morceau sans l'inscrire dans l'histoire, pendant un geste de la souris."""
         if morceau is not self.morceau:
             self.morceau = morceau
             self.au_changement()
 
-    def valider(self):
-        """Fin du geste : ce qu'on entend devient une étape de l'histoire."""
+    def valider(self, suite=False):
+        """Fin du geste : ce qu'on entend devient une étape de l'histoire, ou complète la dernière si `suite`."""
         if self.morceau != self._garde:
-            self._passe = [*self._passe, self._garde][-_HISTOIRE_MAX:]
+            if not suite:
+                self._passe = [*self._passe, self._garde][-_HISTOIRE_MAX:]
             self._futur = []
             self._garde = self.morceau
             self.au_changement()
+        self.morceau = self._garde
 
-    def changer(self, morceau):
+    def changer(self, morceau, suite=False):
         self.essayer(morceau)
-        self.valider()
+        self.valider(suite)
 
     def abandonner(self):
         self.essayer(self._garde)
 
     def _voyager(self, de, vers):
-        if self.morceau is not self._garde:
+        if self.en_geste:
             self.abandonner()
         if de:
             vers.append(self._garde)
@@ -537,9 +547,10 @@ class Composition:
         m, seule, zone = self.morceau, self.seule, self.zone  # l'interface peut les changer pendant la lecture
         if seule and m.boucle(seule[0]) and m.piste(seule[1]):
             return m.extrait(*seule), 0, m.boucle(seule[0]).duree
-        if zone:
-            return m, *zone
-        return m, 0, m.fin
+        prise, enregistre = self.zone_prise, self.enregistre
+        if zone or prise:
+            return m, *(zone or prise)
+        return m, 0, _SANS_FIN if enregistre else m.fin
 
     def vers_dict(self):
         return {**self.morceau.vers_dict(), "tempo": self.tempo, "zone": self.zone}

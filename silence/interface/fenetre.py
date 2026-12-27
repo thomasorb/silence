@@ -1,9 +1,10 @@
 """La fenêtre principale : transport, grille ou composition, rack et clavier."""
 import json
+import time
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QKeySequence, QPainter, QShortcut
+from PyQt6.QtGui import QActionGroup, QKeySequence, QPainter, QShortcut
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox,
     QScrollArea, QSlider, QSpinBox, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
@@ -13,9 +14,11 @@ from ..audio import alsa, config as cfg
 from ..audio.midi import Midi
 from ..audio.noyau import SOURCE_CLAVIER
 from ..catalogue import Catalogue
+from ..dsp import JOUE
 from ..pilote import bibliotheque
 from ..pilote.accompagnement import PARTIES, STYLES
 from ..pilote.composition import morceau_de_depart
+from ..pilote.enregistreur import Ecoute, Enregistreur
 from ..pilote.grille import ErreurGrille, lire_ireal
 from ..pilote.pilote import TEMPO_MAX, TEMPO_MIN, Pilote
 from ..projet import rack_de_depart
@@ -28,6 +31,7 @@ from .vue_grille import DialogueGrille, VueGrille
 from .vue_rack import VueRack, menu_ajouter
 
 FILTRE = "Projets Silence (*.silence)"
+CALAGES = {"Croches": 48, "Triolets de croches": 32, "Doubles croches": 24, "Triolets de doubles": 16, "Garder exactement ce que je joue": 0}
 MODES = {"grille": "Grille", "boucles": "Boucles", "partition": "Partition"}
 
 
@@ -65,6 +69,9 @@ class Fenetre(QMainWindow):
         self.moteur = self.rack.moteur
         self.pilote = Pilote(self.moteur)
         self.midi = Midi(self.moteur)
+        self.enregistreur, self.ecoute = Enregistreur(self.pilote), Ecoute(self.moteur)
+        self._boucle_prise = None  # dernière boucle où la prise a écrit
+        self._canaux_tenus = {}  # note du clavier à l'écran -> canal où elle sonne
         self.bibliotheque = bibliotheque.Bibliotheque(chemin_grilles)
         self.chemin = None
         self._editeurs = {}
@@ -72,7 +79,7 @@ class Fenetre(QMainWindow):
         self._pret = self._modifie = False
         self.mode = "grille"
         self._rack_visible = {"grille": True, "composer": False}
-        self._tempo_grille = self.pilote.tempo
+        self._tempo_grille, self._canal_grille = self.pilote.tempo, 0
         rack_de_depart(self.rack)
         self._construire()
         self._remplir_liste()
@@ -107,7 +114,8 @@ class Fenetre(QMainWindow):
         self.zone_rack = zone
         self.composeur = Composeur(self.pilote.composition, self.rack)
         self.composeur.edition.jouer = self._faire_entendre
-        self.composeur.edition.aller = self.pilote.aller
+        self.composeur.edition.aller = self._aller
+        self.composeur.edition.change.connect(self._suivre_piste)
         self.composeur.edition.contenu.connect(lambda: self._marquer(True))
         self.composeur.rack_change = self._rack_change
         self.composeur.erreur = self._alerter
@@ -148,6 +156,8 @@ class Fenetre(QMainWindow):
         edition = self.menuBar().addMenu("Édition")
         edition.addAction("Annuler", "Ctrl+Z", self._annuler)
         edition.addAction("Rétablir", "Ctrl+Shift+Z", self._refaire)
+        edition.addSeparator()
+        edition.addAction("Enregistrer ce que je joue", "Ctrl+E", self.basculer_prise)
         affichage = self.menuBar().addMenu("Affichage")
         for i, (mode, nom) in enumerate(MODES.items(), 1):
             affichage.addAction(nom, f"Ctrl+{i}", lambda m=mode: self.changer_mode(m))
@@ -176,6 +186,30 @@ class Fenetre(QMainWindow):
         self._groupe_modes = groupe_exclusif(self, self.modes, lambda i: self.changer_mode(list(MODES)[i]))
         self.lecture = bouton("▶  Lecture", self.basculer_lecture, "Barre d'espace")
         self.lecture.setMinimumWidth(104)
+        self.prise = bouton("●  Enregistrer", self.basculer_prise,
+                            "Écrit ce que tu joues au clavier MIDI, ou au clavier à l'écran. Ctrl+E", True)
+        self.prise.setStyleSheet(f"QPushButton:checked {{ background: {theme.ALERTE}; border-color: {theme.ALERTE}; }}")
+        self.reglages_prise = QToolButton()
+        self.reglages_prise.setText("▾")
+        self.reglages_prise.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.reglages_prise.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.reglages_prise.setToolTip("Calage des notes enregistrées, et métronome")
+        menu = QMenu(self.reglages_prise)
+        menu.addAction("Poser les notes sur la grille des").setEnabled(False)
+        groupe = QActionGroup(menu)
+        for nom, pas in CALAGES.items():
+            if not pas:
+                menu.addSeparator()
+            a = menu.addAction(nom, lambda p=pas: setattr(self.enregistreur, "calage", p))
+            a.setCheckable(True)
+            a.setChecked(pas == self.enregistreur.calage)
+            groupe.addAction(a)
+        menu.addSeparator()
+        self.metronome = menu.addAction("Métronome pendant l'enregistrement")
+        self.metronome.setCheckable(True)
+        self.metronome.setChecked(True)
+        self.metronome.toggled.connect(lambda coche: setattr(self.pilote.composition, "metronome", coche))
+        self.reglages_prise.setMenu(menu)
         self.tempo = QSpinBox()
         self.tempo.setRange(TEMPO_MIN, TEMPO_MAX)
         self.tempo.setSuffix(" bpm")
@@ -215,7 +249,7 @@ class Fenetre(QMainWindow):
         for w in self.modes:
             ligne.addWidget(w)
         ligne.addWidget(separateur())
-        for w in (self.lecture, self.tempo, self.style_, self.tours, self.decompte, self.ou):
+        for w in (self.lecture, self.prise, self.reglages_prise, self.tempo, self.style_, self.tours, self.decompte, self.ou):
             ligne.addWidget(w)
         ligne.addStretch(1)
         self.bouton_rack = bouton("Rack", self.montrer_rack, "Montre ou cache le rack. Ctrl+R", True)
@@ -347,6 +381,14 @@ class Fenetre(QMainWindow):
     def _regler_midi(self):
         c = self.config
         self.midi.regler(c.midi_entree, c.midi_sortie, c.midi_canal)
+        self._suivre_piste()
+
+    def _suivre_piste(self):
+        """Quand on compose, les claviers jouent la piste choisie."""
+        piste = self.composeur.edition.morceau.piste(self.composeur.edition.piste) if self.mode != "grille" else None
+        self.midi.imposer_canal(piste.canal if piste else self.config.midi_canal)
+        if piste:
+            self.canal.setCurrentIndex(piste.canal - 1)
 
     def allumer(self):
         self._dire("")
@@ -357,7 +399,7 @@ class Fenetre(QMainWindow):
         self.son.setChecked(self.moteur.actif)
 
     def eteindre(self):
-        self.pilote.arreter()
+        self._arreter()
         try:
             self.moteur.arreter()
         except alsa.ErreurAudio as e:
@@ -386,7 +428,13 @@ class Fenetre(QMainWindow):
             self.allumer()
 
     def _jouer(self, genre, note, level):
-        self.moteur.envoyer(SOURCE_CLAVIER, genre, self.canal.currentIndex() + 1, note, level)
+        """Le clavier à l'écran. Une note se relâche sur le canal où elle a été jouée."""
+        canal = self.canal.currentIndex() + 1
+        if genre:
+            self._canaux_tenus[note] = canal
+        else:
+            canal = self._canaux_tenus.pop(note, canal)
+        self.moteur.envoyer(SOURCE_CLAVIER, genre, canal, note, level, time.monotonic_ns())
 
     def _faire_entendre(self, genre, canal, note, level):
         """Une note qu'on vient d'écrire. Son éteint, elle resterait en attente jusqu'au rallumage."""
@@ -409,6 +457,9 @@ class Fenetre(QMainWindow):
                 midi = " · MIDI branché" if self.midi.est_branche("entree") or self.midi.est_branche("sortie") else ""
                 self.etat.setText(f"Charge {100 * m.charge:.0f} % (pointe {100 * m.charge_max:.0f} %) · {m.coupures} coupure"
                                   f"{'s' if m.coupures > 1 else ''} · {self.moteur.flux.latence_ms:.1f} ms{midi}")
+        self._ecouter_claviers()
+        if self.enregistreur.actif and not self.pilote.en_lecture:
+            self._finir_prise()
         p = self.pilote.position()
         if self.pilote.compose:
             self.composeur.placer_tete(p)
@@ -431,13 +482,20 @@ class Fenetre(QMainWindow):
         for b, m in zip(self.modes, MODES):
             b.setChecked(m == mode)
         if compose != composait:
-            self.pilote.arreter()
+            self._arreter()
             if compose:
                 self._tempo_grille = self.pilote.tempo
             self.pilote.compose = compose
             self.pilote.tempo = self.pilote.composition.tempo if compose else self._tempo_grille
             self.composeur.placer_tete(None)
             self._montrer_pilote()
+            if compose:
+                self._canal_grille = self.canal.currentIndex()
+            else:
+                self.canal.setCurrentIndex(self._canal_grille)
+            self.canal.setEnabled(not compose)
+            self.canal.setToolTip("Canal de la piste choisie" if compose else "Canal joué par le clavier à l'écran")
+            self._suivre_piste()
         self.panneaux.setCurrentIndex(int(compose))
         # Pour composer il faut de la place : c'est alors le rack qui défile, au lieu de tout serrer.
         self.panneaux.setMinimumWidth(790 if compose else 330)
@@ -445,6 +503,8 @@ class Fenetre(QMainWindow):
         if compose:
             self.composeur.montrer(mode)
         self.style_.setVisible(not compose)
+        for w in (self.prise, self.reglages_prise):
+            w.setVisible(compose)
         self.montrer_rack(self._rack_visible["composer" if compose else "grille"])
 
     def montrer_rack(self, visible):
@@ -470,15 +530,85 @@ class Fenetre(QMainWindow):
 
     def basculer_lecture(self):
         if self.pilote.en_lecture:
-            self.pilote.arreter()
-            return
-        if not self._pret:
-            return
-        if not self.moteur.actif:
-            self.allumer()
-        if self.moteur.actif:
+            self._arreter()
+        elif self._allumer_si_besoin():
             self._dire("")
             self.pilote.lire()
+
+    def _allumer_si_besoin(self):
+        if self._pret and not self.moteur.actif:
+            self.allumer()
+        return self._pret and self.moteur.actif
+
+    def _arreter(self):
+        self._finir_prise()
+        self.pilote.arreter()
+
+    def _aller(self, tic):
+        if self.enregistreur.actif:
+            self._ecouter_claviers()
+            self.enregistreur.couper()
+        self.pilote.aller(tic)
+
+    # Enregistrement
+
+    def basculer_prise(self):
+        """Commence ou termine l'enregistrement de ce qu'on joue. La lecture continue quand il se termine."""
+        if self.enregistreur.actif:
+            self._finir_prise()
+        elif self.mode != "grille":
+            self._commencer_prise()
+        self.prise.setChecked(self.enregistreur.actif)
+
+    def _commencer_prise(self):
+        ed = self.composeur.edition
+        if ed.piste is None:
+            self._alerter("Ajoute d'abord une piste, pour y enregistrer.")
+            return
+        if not self._allumer_si_besoin():
+            return
+        zone, depart = self.composeur.ou_enregistrer()
+        self._ecouter_claviers()  # ce qui a été joué avant ne compte pas
+        self._boucle_prise = None
+        self.enregistreur.commencer(zone)
+        p = self.pilote.position()
+        if not self.pilote.en_lecture:
+            self.pilote.lire(depuis=depart)
+        elif zone and p and p.tour and not zone[0] <= p.tic < zone[1]:
+            self.pilote.aller(zone[0])
+        nom = ed.morceau.piste(ed.piste).nom
+        self._dire(f"Enregistrement sur la piste {nom}." if self.midi.est_branche("entree") else
+                   f"Enregistrement sur la piste {nom}, depuis le clavier à l'écran. Un clavier MIDI se choisit dans Audio, Réglages.")
+
+    def _finir_prise(self):
+        if self.enregistreur.actif:
+            self._ecouter_claviers()
+            self.enregistreur.finir()
+            self._montrer_prise()
+            n = self.enregistreur.nombre
+            self._dire(f"{n} note{'s' if n > 1 else ''} enregistrée{'s' if n > 1 else ''}. Ctrl+Z retire la prise." if n else
+                       "Aucune note enregistrée.")
+        self.prise.setChecked(False)
+
+    def _ecouter_claviers(self):
+        """Prend les notes jouées depuis la dernière fois : pour la prise en cours, ou pour l'écriture pas à pas."""
+        ed = self.composeur.edition
+        for evenement in self.ecoute.nouvelles():
+            if self.enregistreur.actif:
+                self.enregistreur.recevoir(evenement, ed.piste)
+            if evenement[1] != JOUE or self.pilote.compose and not self.pilote.en_lecture:
+                self.composeur.entrer(*evenement[1:])
+        self.enregistreur.ecrire()
+        self._montrer_prise()
+
+    def _montrer_prise(self):
+        """Ouvre la boucle où la prise vient de commencer à écrire."""
+        boucle, ed = self.enregistreur.boucle, self.composeur.edition
+        if boucle != self._boucle_prise:
+            self._boucle_prise = boucle
+            clip = next((c.id for c in ed.morceau.clips if c.boucle == boucle), None)
+            if clip and boucle != ed.boucle:
+                ed.choisir_clips([clip])
 
     def _changer_tempo(self, v):
         self.pilote.regler_tempo(v)
@@ -649,7 +779,7 @@ class Fenetre(QMainWindow):
     def charger_projet(self, chemin):
         try:
             contenu = json.loads(Path(chemin).read_text())
-            self.pilote.arreter()
+            self._arreter()
             self.changer_mode("grille")
             problemes = self.rack.depuis_dict(contenu)
         except (OSError, ValueError, ErreurRack) as e:
@@ -696,7 +826,7 @@ class Fenetre(QMainWindow):
 
     def _nouveau(self):
         if self._garder():
-            self.pilote.arreter()
+            self._arreter()
             rack_de_depart(self.rack)
             self.vue.reconstruire()
             self.pilote.composition.ouvrir(morceau_de_depart())
