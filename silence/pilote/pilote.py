@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from ..audio import noyau
 from .accompagnement import CANAL_BATTERIE, PIED, RIMSHOT, Musiciens, STYLES, style_pour, tempo_pour
+from .composition import PAR_TEMPS, Composition
 
 AVANCE = 0.4  # secondes préparées à l'avance
 TEMPO_MIN, TEMPO_MAX = 30, 400
@@ -17,8 +18,9 @@ class Position:
     """Où en est la lecture. Pendant le décompte, tour vaut 0 et mesure -1."""
 
     tour: int
-    mesure: int  # rang dans grille.mesures
+    mesure: int  # rang dans grille.mesures, ou dans la composition
     temps: int
+    tic: float = 0.0  # place exacte dans la composition
 
 
 class Pilote:
@@ -26,6 +28,8 @@ class Pilote:
         self.moteur = moteur
         self.avance = avance
         self.grille, self.style = None, "swing"
+        self.composition = Composition()
+        self.compose = False  # joue la composition au lieu de la grille
         self.tempo = 120.0
         self.tours = 0  # 0 = tourne sans fin
         self.decompte = True
@@ -48,32 +52,41 @@ class Pilote:
             if self.en_lecture and tempo != self.tempo:
                 # Les notes déjà parties gardent l'ancien tempo, les suivantes prennent le nouveau.
                 self._ancres.append((self._ecrit, self._echantillon(self._ecrit), tempo))
-                self._musiciens.regler_tempo(tempo)
+                if self._musiciens:
+                    self._musiciens.regler_tempo(tempo)
             self.tempo = tempo
 
     def regler_style(self, style):
         """Change de style. En cours de lecture, il prend effet au tour suivant."""
         with self._verrou:
             self.style = style
-            if self.en_lecture:
+            if self.en_lecture and self._musiciens:
                 self._musiciens.style = STYLES[style]
                 self._musiciens.regler_tempo(self.tempo)
 
     # Lecture
 
-    def lire(self, fil=True):
-        """Démarre du début. Avec fil=False, l'appelant fait avancer lui-même la lecture."""
+    def lire(self, fil=True, depuis=None, decompte=None):
+        """Démarre la grille du début, ou la composition à `depuis`.
+
+        Avec fil=False, l'appelant fait avancer lui-même la lecture.
+        """
         self.arreter()
-        if self.grille is None:
+        if not self.compose and self.grille is None:
             return
-        self._musiciens = Musiciens(self.grille, self.style, self.graine, self.tempo)
+        self._musiciens = None if self.compose else Musiciens(self.grille, self.style, self.graine, self.tempo)
         self._attente, self._ordre = [], 0  # tas de (temps, ordre, genre, canal, note, level)
         self._departs = []  # (temps, tour, mesure)
         self._tour, self._suite, self._ecrit = 0, 0.0, 0.0
         depart = self.moteur.position + int(0.1 * self.moteur.frequence)
         self._ancres = [(0.0, float(depart), self.tempo)]  # (temps, échantillon, tempo)
-        if self.decompte:
+        if self.decompte if decompte is None else decompte:
             self._compter()
+        if self.compose:
+            _, debut, fin = self.composition.etendue()
+            place = depuis if depuis is not None else debut if self.composition.seule else self.composition.depart
+            self._place = int(place) if debut <= place < fin else debut
+            self._partir()
         self.en_lecture = True
         if fil:
             self._fin.clear()
@@ -89,6 +102,11 @@ class Pilote:
             self.en_lecture = False
             self.moteur.annuler_notes()
 
+    def aller(self, tic):
+        """Continue la composition à partir de cet endroit."""
+        if self.en_lecture and self.compose:
+            self.lire(depuis=tic, decompte=False)
+
     def _executer(self):
         while not self._fin.wait(0.02):
             if not self.avancer():
@@ -101,12 +119,14 @@ class Pilote:
                 return False
             limite = self._temps(self.moteur.position + self.avance * self.moteur.frequence)
             while True:
-                while self._suite is not None and self._suite <= limite + 1:
+                if self.compose:
+                    self._ecrire_composition(limite)
+                while not self.compose and self._suite is not None and self._suite <= limite + 1:
                     self._ecrire_tour()
                 if not self._attente or self._attente[0][0] > limite:
                     break
                 t, _, genre, canal, note, level = self._attente[0]
-                facteur = self.niveaux.get(canal, 1.0)
+                facteur = 1.0 if self.compose else self.niveaux.get(canal, 1.0)
                 if genre == _RELACHE or facteur > 0:
                     if not self.moteur.envoyer(noyau.SOURCE_PILOTE, genre, canal, note, min(1.0, level * facteur),
                                                int(self._echantillon(t))):
@@ -119,7 +139,7 @@ class Pilote:
             return self.en_lecture
 
     def _compter(self):
-        temps = self.grille.mesures[0].temps
+        temps = self.composition.morceau.temps if self.compose else self.grille.mesures[0].temps
         for i in range(temps):
             self._ajouter(i, 0.2, CANAL_BATTERIE, RIMSHOT if temps < 4 or i % 2 == 0 else PIED, 0.6)
         self._departs.append((0.0, 0, -1))
@@ -135,6 +155,30 @@ class Pilote:
         self._suite += self._musiciens.duree
         if dernier:
             self._terme, self._suite = self._suite, None
+
+    def _partir(self):
+        """Commence un tour de la composition à la place voulue."""
+        self._tour += 1
+        self._origine = self._suite, self._place
+        self._departs.append((self._suite, self._tour, self._place))
+
+    def _ecrire_composition(self, limite):
+        """Écrit ce qui commence avant `limite`. Le morceau est relu à chaque passage : une retouche s'entend aussitôt."""
+        while self._suite is not None and self._suite <= limite:
+            morceau, debut, fin = self.composition.etendue()
+            if self._place >= fin:
+                if 0 < self.tours <= self._tour:
+                    self._terme, self._suite = self._suite, None
+                    return
+                self._place = debut
+                self._partir()
+            depart, place = self._origine
+            jusque = min(fin, self._place + int((limite - self._suite) * PAR_TEMPS) + 1)
+            for e, canal in morceau.a_jouer(self._place, jusque):
+                a, b = morceau.swinguer(e.debut), morceau.swinguer(min(e.fin, fin))
+                self._ajouter(depart + a - place / PAR_TEMPS, max(0.02, b - a), canal, e.note.note, e.note.level)
+            self._place = jusque
+            self._suite = depart + (jusque - place) / PAR_TEMPS
 
     def _ajouter(self, debut, duree, canal, note, level):
         # À temps égal, une note se relâche avant qu'une autre parte.
@@ -162,16 +206,23 @@ class Pilote:
             if i < 0:
                 return None
             debut, tour, mesure = self._departs[i]
+            if self.compose and tour:
+                tic = min(mesure + (t - debut) * PAR_TEMPS, self.composition.etendue()[2] - 1)
+                rang, reste = divmod(int(tic), self.composition.morceau.mesure)
+                return Position(tour, rang, reste // PAR_TEMPS, tic)
             return Position(tour, mesure, int(t - debut))
 
 
 def rendre(rack, grille, tours=1, frequence=48000, queue=3.0, style=None, tempo=None):
-    """Joue une grille à travers le rack sans carte son. Renvoie le son (échantillons, 2)."""
+    """Joue une grille ou une composition à travers le rack sans carte son. Renvoie le son (échantillons, 2)."""
     import numpy as np
 
     rack.preparer(frequence)
     pilote = Pilote(rack.moteur)
-    pilote.charger(grille)
+    if isinstance(grille, Composition):
+        pilote.composition, pilote.compose, pilote.tempo = grille, True, grille.tempo
+    else:
+        pilote.charger(grille)
     pilote.tours = tours
     if style:
         pilote.style = style

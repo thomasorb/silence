@@ -3,7 +3,8 @@
 Un DAW modulaire pour Linux, inspiré d'iReal Pro, de Reason et de Reaktor.
 
 - **Le pilote** lit une grille d'accords iReal Pro et la joue en trio : piano,
-  basse et batterie, chacun sur son canal MIDI.
+  basse et batterie, chacun sur son canal MIDI. Il joue aussi ce que tu composes,
+  avec des boucles ou sur une partition.
 - **Le rack** contient les instruments et les effets. La touche Tab montre leur
   dos, où se branchent les câbles.
 - **L'éditeur** ouvre n'importe quel instrument du rack et le modifie avec des
@@ -55,6 +56,58 @@ Le style vient de la grille (swing, ballade, bossa nova, valse, croches droites)
 peut être changé en haut de la fenêtre. Le piano joue sur le canal 1, la basse sur
 le 2 et la batterie sur le 10. Pour envoyer ces notes à un synthé externe : menu
 Audio, Réglages audio et MIDI.
+
+## Composer
+
+Les boutons Grille, Boucles et Partition, en haut à gauche, changent de mode
+(Ctrl+1, 2, 3). Boucles et Partition montrent la même musique : ce qui est écrit
+d'un côté apparaît de l'autre. Tout s'annule avec Ctrl+Z, tout s'entend pendant
+la lecture, et tout s'enregistre dans le projet. La ligne du bas rappelle les
+gestes possibles sous la souris.
+
+### Les boucles
+
+Double-clique dans une piste : une boucle d'une mesure apparaît et s'ouvre dans
+l'éditeur, en dessous.
+
+| Geste dans l'arrangement | Effet |
+|---|---|
+| Tirer le bord droit au-delà de la boucle | Elle se répète |
+| Tirer le bord droit en deçà | Elle joue moins de temps |
+| Tirer le bord gauche | Enlève ou remet le début |
+| Glisser, Maj+glisser | Déplace, copie |
+| Ctrl+C, X, V, D | Copier, couper, coller, dupliquer à la suite |
+| Glisser dans le vide | Choisit plusieurs clips |
+| Clic droit | Rendre une copie indépendante, couper, renommer… |
+| Règle : clic, glisser, double-clic | Lire d'ici, faire tourner un passage, tout rejouer |
+
+Une copie reste liée à l'original : corriger une boucle la corrige partout où elle
+est jouée, jusqu'à « Rendre cette copie indépendante ».
+
+| Geste dans le piano roll | Effet |
+|---|---|
+| Clic, et glisser | Ajoute une note, et l'allonge |
+| Glisser une note, ou son bord droit | La déplace, change sa durée |
+| Clic droit | Efface |
+| Ctrl+glisser | Choisit plusieurs notes |
+| 1 à 6, `.`, T | Ronde à triple croche, pointée, triolet |
+| ↑ ↓, avec Maj | Un demi-ton, une octave |
+| Tirer le repère orange de la règle | Change la longueur de la boucle |
+
+Sur une piste de batterie, chaque ligne est un son du sampleur : un clic ajoute ou
+enlève une frappe, et glisser en peint plusieurs.
+
+### La partition
+
+Clique sur une portée pour écrire une note de la valeur choisie, tire-la pour la
+déplacer, efface-la d'un clic droit. Après un clic, les lettres A à G écrivent la
+suite au clavier (C = do) et R laisse un silence. Écrire à la suite d'une phrase
+l'allonge. Écrire dans une boucle répétée change toutes ses répétitions, qui sont
+dessinées en gris.
+
+La clé de chaque piste se choisit dans l'arrangement : clic droit sur son nom,
+Écriture. Une portée porte une seule voix : quand deux notes se chevauchent, la
+plus longue s'écrit en notes liées.
 
 ## Le rack
 
@@ -115,11 +168,14 @@ Une ligne `Param` de plus donne un bouton de plus, sans écrire d'interface.
 | Dossier | Rôle |
 |---|---|
 | `silence/audio` | Boucle compilée (`noyau.py`), carte son, MIDI |
-| `silence/pilote` | Grilles, accords, accompagnement, transport |
+| `silence/pilote` | Grilles, accords, accompagnement, composition, gravure, transport |
 | `silence/rack.py`, `silence/instrument.py` | Le rack et la classe de base |
 | `silence/editeur` | Micro-modules et traduction d'un schéma en classe Python |
 | `silence/instruments` | Instruments fournis, écrits par `python -m silence.editeur.usine` |
 | `silence/interface` | Fenêtres PyQt6 |
+
+La police des signes de musique est un sous-ensemble de Bravura (Steinberg), sous
+licence OFL : voir `silence/interface/polices`.
 
 ## Tests
 

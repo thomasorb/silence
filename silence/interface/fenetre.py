@@ -1,4 +1,4 @@
-"""La fenêtre principale : transport, grille, rack et clavier."""
+"""La fenêtre principale : transport, grille ou composition, rack et clavier."""
 import json
 from pathlib import Path
 
@@ -6,7 +6,7 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QKeySequence, QPainter, QShortcut
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox,
-    QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter, QToolButton, QVBoxLayout, QWidget,
+    QScrollArea, QSlider, QSpinBox, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from ..audio import alsa, config as cfg
@@ -15,17 +15,20 @@ from ..audio.noyau import SOURCE_CLAVIER
 from ..catalogue import Catalogue
 from ..pilote import bibliotheque
 from ..pilote.accompagnement import PARTIES, STYLES
+from ..pilote.composition import morceau_de_depart
 from ..pilote.grille import ErreurGrille, lire_ireal
 from ..pilote.pilote import TEMPO_MAX, TEMPO_MIN, Pilote
 from ..projet import rack_de_depart
 from ..rack import ErreurRack, Rack
 from . import theme
 from .clavier import Clavier
+from .composeur import Composeur, bouton, groupe_exclusif, separateur
 from .config_audio import FenetreAudio, Preparation
 from .vue_grille import DialogueGrille, VueGrille
 from .vue_rack import VueRack, menu_ajouter
 
 FILTRE = "Projets Silence (*.silence)"
+MODES = {"grille": "Grille", "boucles": "Boucles", "partition": "Partition"}
 
 
 class Niveau(QWidget):
@@ -51,15 +54,6 @@ class Niveau(QWidget):
             q.fillRect(0, y, largeur, 6, theme.couleur(theme.ALERTE if c > 0.95 else "#4fb8a4"))
 
 
-def _bouton(texte, action, aide="", cochable=False):
-    b = QPushButton(texte)
-    b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-    b.setToolTip(aide)
-    b.setCheckable(cochable)
-    b.clicked.connect(action)
-    return b
-
-
 class Fenetre(QMainWindow):
     def __init__(self, dossier_instruments=None, chemin_grilles=None, chemin_audio=None):
         super().__init__()
@@ -76,6 +70,9 @@ class Fenetre(QMainWindow):
         self._editeurs = {}
         self._preparation = None
         self._pret = self._modifie = False
+        self.mode = "grille"
+        self._rack_visible = {"grille": True, "composer": False}
+        self._tempo_grille = self.pilote.tempo
         rack_de_depart(self.rack)
         self._construire()
         self._remplir_liste()
@@ -108,12 +105,22 @@ class Fenetre(QMainWindow):
         zone.setMinimumWidth(self.vue.width() + 14)
         zone.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.zone_rack = zone
+        self.composeur = Composeur(self.pilote.composition, self.rack)
+        self.composeur.edition.jouer = self._faire_entendre
+        self.composeur.edition.aller = self.pilote.aller
+        self.composeur.edition.contenu.connect(lambda: self._marquer(True))
+        self.composeur.rack_change = self._rack_change
+        self.composeur.erreur = self._alerter
+        self.panneaux = QStackedWidget()
+        self.panneaux.addWidget(self._panneau_grille())
+        self.panneaux.addWidget(self.composeur)
         partage = QSplitter()
-        partage.addWidget(self._panneau_grille())
+        partage.addWidget(self.panneaux)
         partage.addWidget(zone)
         partage.setStretchFactor(0, 1)
         partage.setStretchFactor(1, 0)
         partage.setChildrenCollapsible(False)
+        self.panneaux.setMinimumWidth(330)
         centre = QWidget()
         page = QVBoxLayout(centre)
         page.setContentsMargins(0, 0, 0, 0)
@@ -138,6 +145,14 @@ class Fenetre(QMainWindow):
                 fichier.addAction(nom, touche, action)
             else:
                 fichier.addSeparator()
+        edition = self.menuBar().addMenu("Édition")
+        edition.addAction("Annuler", "Ctrl+Z", self._annuler)
+        edition.addAction("Rétablir", "Ctrl+Shift+Z", self._refaire)
+        affichage = self.menuBar().addMenu("Affichage")
+        for i, (mode, nom) in enumerate(MODES.items(), 1):
+            affichage.addAction(nom, f"Ctrl+{i}", lambda m=mode: self.changer_mode(m))
+        affichage.addSeparator()
+        affichage.addAction("Montrer ou cacher le rack", "Ctrl+R", lambda: self.montrer_rack(self.zone_rack.isHidden()))
         rack = self.menuBar().addMenu("Rack")
         rack.addAction("Retourner (Tab)", self.retourner)
         self._menu_ajout = rack.addMenu("Ajouter")
@@ -157,7 +172,9 @@ class Fenetre(QMainWindow):
         barre.setObjectName("barre")
         ligne = QHBoxLayout(barre)
         ligne.setContentsMargins(12, 8, 12, 8)
-        self.lecture = _bouton("▶  Lecture", self.basculer_lecture, "Barre d'espace")
+        self.modes = [bouton(nom, aide=f"Ctrl+{i}", cochable=True) for i, nom in enumerate(MODES.values(), 1)]
+        self._groupe_modes = groupe_exclusif(self, self.modes, lambda i: self.changer_mode(list(MODES)[i]))
+        self.lecture = bouton("▶  Lecture", self.basculer_lecture, "Barre d'espace")
         self.lecture.setMinimumWidth(104)
         self.tempo = QSpinBox()
         self.tempo.setRange(TEMPO_MIN, TEMPO_MAX)
@@ -176,7 +193,7 @@ class Fenetre(QMainWindow):
         self.tours.setValue(0)
         self.tours.setSpecialValueText("en boucle")
         self.tours.setSuffix(" tours")
-        self.tours.setToolTip("Nombre de fois que la grille est jouée")
+        self.tours.setToolTip("Nombre de fois que la grille ou le morceau est joué")
         self.tours.valueChanged.connect(self._changer_tours)
         self.tours.editingFinished.connect(self.setFocus)
         self.decompte = QCheckBox("Décompte")
@@ -194,11 +211,16 @@ class Fenetre(QMainWindow):
         self.volume.valueChanged.connect(self._changer_volume)
         self.volume.setValue(80)
         self.niveau = Niveau()
-        self.son = _bouton("Son", self._basculer_son, "Allume ou éteint la carte son. Éteinte, elle est libre pour les autres programmes.", True)
+        self.son = bouton("Son", self._basculer_son, "Allume ou éteint la carte son. Éteinte, elle est libre pour les autres programmes.", True)
+        for w in self.modes:
+            ligne.addWidget(w)
+        ligne.addWidget(separateur())
         for w in (self.lecture, self.tempo, self.style_, self.tours, self.decompte, self.ou):
             ligne.addWidget(w)
         ligne.addStretch(1)
-        for w in (QLabel("Volume"), self.volume, self.niveau, self.son):
+        self.bouton_rack = bouton("Rack", self.montrer_rack, "Montre ou cache le rack. Ctrl+R", True)
+        self.bouton_rack.setChecked(True)
+        for w in (QLabel("Volume"), self.volume, self.niveau, self.bouton_rack, self.son):
             ligne.addWidget(w)
         return barre
 
@@ -217,7 +239,7 @@ class Fenetre(QMainWindow):
         parties = QHBoxLayout()
         self.parties = {}
         for nom, canal in PARTIES.items():
-            b = _bouton(nom, lambda coche, c=canal: self._couper(c, coche), f"Partie jouée par le pilote sur le canal {canal}", True)
+            b = bouton(nom, lambda coche, c=canal: self._couper(c, coche), f"Partie jouée par le pilote sur le canal {canal}", True)
             b.setChecked(True)
             self.parties[canal] = b
             parties.addWidget(b)
@@ -262,6 +284,7 @@ class Fenetre(QMainWindow):
         ligne.setContentsMargins(12, 6, 12, 6)
         self.canal = QComboBox()
         self.canal.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.canal.setMaximumWidth(210)
         self.canal.setToolTip("Canal joué par le clavier à l'écran")
         self.canal.addItems([f"Canal {i}" for i in range(1, 17)])
         clavier = Clavier()
@@ -274,7 +297,7 @@ class Fenetre(QMainWindow):
         menu = QMenu(self.ajouter)
         menu.aboutToShow.connect(lambda: self._remplir_ajout(menu))
         self.ajouter.setMenu(menu)
-        self.dos = _bouton("Voir le dos", self.retourner, "Touche Tab")
+        self.dos = bouton("Voir le dos", self.retourner, "Touche Tab")
         self.etat = QLabel()
         self.etat.setStyleSheet(f"color: {theme.DOUX};")
         self.etat.setWordWrap(True)
@@ -365,6 +388,11 @@ class Fenetre(QMainWindow):
     def _jouer(self, genre, note, level):
         self.moteur.envoyer(SOURCE_CLAVIER, genre, self.canal.currentIndex() + 1, note, level)
 
+    def _faire_entendre(self, genre, canal, note, level):
+        """Une note qu'on vient d'écrire. Son éteint, elle resterait en attente jusqu'au rallumage."""
+        if self.moteur.actif:
+            self.moteur.envoyer(SOURCE_CLAVIER, genre, canal, note, level)
+
     def _changer_volume(self, v):
         self.moteur.regler_volume((v / 80) ** 2)
 
@@ -382,7 +410,10 @@ class Fenetre(QMainWindow):
                 self.etat.setText(f"Charge {100 * m.charge:.0f} % (pointe {100 * m.charge_max:.0f} %) · {m.coupures} coupure"
                                   f"{'s' if m.coupures > 1 else ''} · {self.moteur.flux.latence_ms:.1f} ms{midi}")
         p = self.pilote.position()
-        self.vue_grille.suivre(p)
+        if self.pilote.compose:
+            self.composeur.placer_tete(p)
+        else:
+            self.vue_grille.suivre(p)
         if p:
             self.ou.setText("Décompte" if p.tour == 0 else f"Tour {p.tour}, mesure {p.mesure + 1}, temps {p.temps + 1}")
         else:
@@ -390,6 +421,50 @@ class Fenetre(QMainWindow):
         texte = "■  Arrêt" if self.pilote.en_lecture else "▶  Lecture"
         if self.lecture.text() != texte:
             self.lecture.setText(texte)
+
+    # Modes
+
+    def changer_mode(self, mode):
+        """Passe de la grille aux boucles ou à la partition."""
+        compose, composait = mode != "grille", self.mode != "grille"
+        self.mode = mode
+        for b, m in zip(self.modes, MODES):
+            b.setChecked(m == mode)
+        if compose != composait:
+            self.pilote.arreter()
+            if compose:
+                self._tempo_grille = self.pilote.tempo
+            self.pilote.compose = compose
+            self.pilote.tempo = self.pilote.composition.tempo if compose else self._tempo_grille
+            self.composeur.placer_tete(None)
+            self._montrer_pilote()
+        self.panneaux.setCurrentIndex(int(compose))
+        # Pour composer il faut de la place : c'est alors le rack qui défile, au lieu de tout serrer.
+        self.panneaux.setMinimumWidth(790 if compose else 330)
+        self.zone_rack.setMinimumWidth(400 if compose else self.vue.width() + 14)
+        if compose:
+            self.composeur.montrer(mode)
+        self.style_.setVisible(not compose)
+        self.montrer_rack(self._rack_visible["composer" if compose else "grille"])
+
+    def montrer_rack(self, visible):
+        self._rack_visible["composer" if self.mode != "grille" else "grille"] = visible
+        self.zone_rack.setVisible(visible)
+        self.bouton_rack.setChecked(visible)
+        self.dos.setVisible(visible)
+        self.ajouter.setVisible(visible)
+
+    def _annuler(self):
+        if self.mode != "grille":
+            self.pilote.composition.annuler()
+
+    def _refaire(self):
+        if self.mode != "grille":
+            self.pilote.composition.refaire()
+
+    def _rack_change(self):
+        self.vue.reconstruire()
+        self._marquer(True)
 
     # Transport
 
@@ -407,6 +482,8 @@ class Fenetre(QMainWindow):
 
     def _changer_tempo(self, v):
         self.pilote.regler_tempo(v)
+        if self.pilote.compose:
+            self.pilote.composition.tempo = self.pilote.tempo
         self._marquer(True)
 
     def _changer_style(self, _):
@@ -453,6 +530,7 @@ class Fenetre(QMainWindow):
             self._alerter(str(e))
 
     def montrer_grille(self, grille):
+        self.changer_mode("grille")
         joue = self.pilote.en_lecture
         self.pilote.charger(grille)
         self.vue_grille.montrer(grille)
@@ -527,6 +605,9 @@ class Fenetre(QMainWindow):
     # Rack
 
     def retourner(self):
+        if self.zone_rack.isHidden():
+            self.montrer_rack(True)
+            return
         self.vue.retourner()
         self.dos.setText("Voir la façade" if self.vue.dos else "Voir le dos")
 
@@ -561,13 +642,15 @@ class Fenetre(QMainWindow):
         """Tout ce qu'il faut pour retrouver la séance."""
         p = self.pilote
         return {"pilote": {
-            "grille": bibliotheque.vers_dict(p.grille) if p.grille else None, "tempo": p.tempo, "style": p.style,
-            "tours": p.tours, "niveaux": {str(c): v for c, v in p.niveaux.items()}, "volume": self.volume.value()}}
+            "grille": bibliotheque.vers_dict(p.grille) if p.grille else None, "tempo": self._tempo_grille if p.compose else p.tempo,
+            "style": p.style, "tours": p.tours, "niveaux": {str(c): v for c, v in p.niveaux.items()}, "volume": self.volume.value()},
+            "composition": p.composition.vers_dict(), "mode": self.mode}
 
     def charger_projet(self, chemin):
         try:
             contenu = json.loads(Path(chemin).read_text())
             self.pilote.arreter()
+            self.changer_mode("grille")
             problemes = self.rack.depuis_dict(contenu)
         except (OSError, ValueError, ErreurRack) as e:
             self._alerter(f"Ouverture impossible : {e}")
@@ -585,7 +668,15 @@ class Fenetre(QMainWindow):
             self.volume.setValue(int(d.get("volume", 80)))
         except (ErreurGrille, TypeError, ValueError, AttributeError) as e:
             problemes.append(f"Réglages du pilote ignorés : {e}")
+        self.pilote.composition.ouvrir(morceau_de_depart())
+        if contenu.get("composition") is not None:  # absente des projets d'avant la version 0.6
+            try:
+                self.pilote.composition.charger(contenu["composition"])
+            except ValueError as e:
+                problemes.append(f"Composition ignorée : {e}")
         self._montrer_pilote()
+        if contenu.get("mode") in MODES:
+            self.changer_mode(contenu["mode"])
         self.chemin = str(chemin)
         self._marquer(False)
         self._dire(" ".join(problemes), bool(problemes))
@@ -608,6 +699,10 @@ class Fenetre(QMainWindow):
             self.pilote.arreter()
             rack_de_depart(self.rack)
             self.vue.reconstruire()
+            self.pilote.composition.ouvrir(morceau_de_depart())
+            if self.pilote.compose:
+                self.pilote.tempo = self.pilote.composition.tempo
+                self._montrer_pilote()
             self.chemin = None
             self._marquer(False)
 
