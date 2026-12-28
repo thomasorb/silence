@@ -75,7 +75,8 @@ class Edition(QObject):
         super().__init__(parent)
         self.composition = composition
         self.boucle = None  # boucle ouverte dans l'éditeur
-        self.piste = None  # piste qui la joue, ou qui recevra ce qu'on colle
+        self.piste = None  # piste choisie : elle reçoit ce qu'on colle et ce qu'on joue
+        self._piste_boucle = None  # celle de la boucle ouverte, qui peut être une autre
         self.clips = set()
         self.notes = set()  # (boucle, NoteBoucle)
         self.fraiches = False  # les notes choisies viennent d'être écrites
@@ -109,8 +110,9 @@ class Edition(QObject):
             self.piste = m.pistes[0].id if m.pistes else None
         if not m.boucle(self.boucle):
             self.boucle = None
-        elif not any(c.boucle == self.boucle and c.piste == self.piste for c in m.clips):
-            self.piste = next(c.piste for c in m.clips if c.boucle == self.boucle)
+        elif self.piste == self._piste_boucle:  # la boucle a pu changer de piste : on la suit
+            self.piste = self.piste_boucle
+        self._piste_boucle = self.piste_boucle
         vivantes = {}
         self.notes = {(b, n) for b, n in self.notes if m.boucle(b) and n in vivantes.setdefault(b, set(m.boucle(b).notes))}
         self._regler_ecoute()
@@ -121,7 +123,7 @@ class Edition(QObject):
         self.change.emit()
 
     def _regler_ecoute(self):
-        self.composition.seule = (self.boucle, self.piste) if self.ecoute_seule and self.boucle else None
+        self.composition.seule = (self.boucle, self.piste_boucle) if self.ecoute_seule and self.boucle else None
 
     def ecouter_seule(self, seule):
         self.ecoute_seule = seule
@@ -152,7 +154,7 @@ class Edition(QObject):
         if clips:
             c = self.morceau.clip(clips[-1])
             self.notes = {(b, n) for b, n in self.notes if b == c.boucle}
-            self.boucle, self.piste = c.boucle, c.piste
+            self.boucle, self.piste, self._piste_boucle = c.boucle, c.piste, c.piste
             if not self._passe_a(c, self._origine):
                 self._origine = c.debut - c.decalage
         self._regler_ecoute()
@@ -173,9 +175,15 @@ class Edition(QObject):
         return clip.debut < origine + d and origine < clip.fin and (origine - clip.debut + clip.decalage) % d == 0
 
     @property
+    def piste_boucle(self):
+        """La piste qui joue la boucle ouverte. On peut en choisir une autre sans fermer la boucle."""
+        pistes = [c.piste for c in self.morceau.clips if c.boucle == self.boucle]
+        return next((p for p in (self.piste, self._piste_boucle) if p in pistes), pistes[0] if pistes else None)
+
+    @property
     def origine(self):
         """Où commence, dans le morceau, le passage à l'écran de la boucle ouverte. None sans boucle."""
-        clips = [c for c in self.morceau.clips_de(self.piste) if c.boucle == self.boucle]
+        clips = [c for c in self.morceau.clips_de(self.piste_boucle) if c.boucle == self.boucle]
         if not clips:
             return None
         if not any(self._passe_a(c, self._origine) for c in clips):
@@ -185,7 +193,7 @@ class Edition(QObject):
 
     def suivre_passage(self, tic):
         """Montre les accords du passage qui s'entend."""
-        clip = self.morceau.clip_a(self.piste, tic)
+        clip = self.morceau.clip_a(self.piste_boucle, tic)
         if self.morceau.accords and clip and clip.boucle == self.boucle and not self.composition.en_geste:
             origine = tic - self.morceau.local(clip, tic)
             if origine != self.origine:
@@ -194,7 +202,7 @@ class Edition(QObject):
 
     def extrait(self):
         """La boucle ouverte toute seule, avec les accords du passage à l'écran. None sans boucle."""
-        return self.morceau.extrait(self.boucle, self.piste, self.origine) if self.boucle else None
+        return self.morceau.extrait(self.boucle, self.piste_boucle, self.origine) if self.boucle else None
 
     # Accords
 
@@ -261,8 +269,10 @@ class Edition(QObject):
         if not notes:
             return
         dt = max(-min(n.debut for _, n in notes), min(min(m.boucle(b).duree - 1 - n.debut for b, n in notes), dt))
-        if self.est_batterie(self.piste_des_notes(notes, m)):
-            echelle = sorted(self.sons(self.piste) or range(128), key=self._hauteur_de_son)
+        piste = self.piste_des_notes(notes, m)
+        if self.est_batterie(piste):
+            sons = list(self.sons(piste))
+            echelle = sons or range(128)
 
             def monter(note):
                 i = echelle.index(note) if note in echelle else 0
@@ -284,9 +294,6 @@ class Edition(QObject):
 
         self.changer_choisies(caler)
         self.composition.valider()
-
-    def _hauteur_de_son(self, note):
-        return list(self.sons(self.piste)).index(note) if note in self.sons(self.piste) else note
 
     @staticmethod
     def piste_des_notes(notes, m):

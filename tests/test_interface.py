@@ -1,16 +1,18 @@
 import os
+import sys
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 import pytest
 from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QWidget
 
 from silence.interface import theme
 from silence.interface.boite import ChoixListe
 from silence.interface.bouton import Bouton
 from silence.interface.fenetre import Fenetre
+from silence.interface.secours import Secours
 
 
 @pytest.fixture(scope="session")
@@ -239,3 +241,21 @@ def test_tous_les_schemas_fournis_se_rangent(fenetre):
         s = fenetre.catalogue.schema(type_)
         ranger(s)
         assert not se_chevauchent(s)
+
+
+def test_une_erreur_de_dessin_ne_ferme_pas_silence(app, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    secours = Secours()
+    secours.installer()
+
+    class Casse(QWidget):
+        def paintEvent(self, e):
+            raise ValueError("oups")
+
+    vue = Casse()
+    for _ in range(3):  # la même erreur à chaque image ne s'annonce qu'une fois
+        vue.grab()
+    QApplication.processEvents()
+    assert secours.boite.isVisible() and "oups" in secours.boite.detailedText()
+    assert capsys.readouterr().err.count("ValueError: oups") == 1
+    secours.boite.close()

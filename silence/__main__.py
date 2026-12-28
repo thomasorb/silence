@@ -29,7 +29,9 @@ def main():
     app.setDesktopFileName("silence")
     try:
         from .interface import theme
+        from .interface.secours import Secours
 
+        Secours().installer()
         theme.appliquer(app)
         attente = _attente(theme)
         if arguments.audio:

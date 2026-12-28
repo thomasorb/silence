@@ -102,6 +102,11 @@ class VuePartition(QWidget):
     # Ce qu'on montre
 
     @property
+    def _piste(self):
+        """Où s'écrit ce qu'on joue au clavier."""
+        return self.edition.piste_boucle if self.boucle_seule else self.edition.piste
+
+    @property
     def morceau(self):
         """Le morceau affiché : le vrai, ou la boucle ouverte toute seule."""
         ed = self.edition
@@ -127,7 +132,9 @@ class VuePartition(QWidget):
             self.curseur = None
         if self.boucle_seule and self.edition.boucle != self._boucle_vue:
             self._boucle_vue, self._tapees = self.edition.boucle, []
-            self.curseur = (self.edition.piste, 0) if self._curseur_visible else None
+            self.curseur = (self._piste, 0) if self._curseur_visible else None
+        if self.boucle_seule and self.curseur and self.curseur[0] != self._piste:
+            self.curseur = (self._piste, self.curseur[1]) if self._piste is not None else None
         if self.isVisible():
             self._composer()
             self.update()
@@ -880,7 +887,7 @@ class VuePartition(QWidget):
         if vise is None:
             return
         if self._geste[0] == "neuve":
-            if self.portees[vise[1]] is self.portees[self._geste[1][1]] or self.portees[vise[1]].piste is self.portees[self._geste[1][1]].piste:
+            if self.portees[vise[1]].piste.id == self._geste[2][0]:
                 self._poser(vise)
             return
         _, depart, tache, notes, entendue = self._geste
@@ -980,8 +987,8 @@ class VuePartition(QWidget):
     def montrer_curseur(self, visible):
         """Garde à l'écran le repère où s'écrit la prochaine note, et en pose un s'il n'y en a pas."""
         self._curseur_visible, self._tenues = visible, set()
-        if visible and not self.curseur and self.edition.piste is not None:
-            self.curseur = (self.edition.piste, 0)
+        if visible and not self.curseur and self._piste is not None:
+            self.curseur = (self._piste, 0)
         self.update()
 
     def entrer(self, note, level):
@@ -996,11 +1003,11 @@ class VuePartition(QWidget):
                 if not self._tenues and self.curseur:
                     self._avancer(ed.valeur.duree)
             return
-        if self._geste or ed.composition.en_geste or not self.systemes or ed.piste is None:
+        if self._geste or ed.composition.en_geste or not self.systemes or self._piste is None:
             return
         self._quitter_clips()
-        if not self.curseur or self.curseur[0] != ed.piste:
-            self.curseur = (ed.piste, self.curseur[1] if self.curseur else 0)
+        if not self.curseur or self.curseur[0] != self._piste:
+            self.curseur = (self._piste, self.curseur[1] if self.curseur else 0)
         piste, t = self.curseur
         suite = bool(self._tenues) and ed.composition.garde is self._accord
         m, source = self._ecrire(ed.morceau, piste, t, note, level=level)

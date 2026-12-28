@@ -381,7 +381,7 @@ class Composeur(QWidget):
             local = None
             if tic is not None:
                 ed.suivre_passage(int(tic))
-            if tic is not None and ed.boucle and (clip := m.clip_a(ed.piste, tic)) and clip.boucle == ed.boucle:
+            if tic is not None and ed.boucle and (clip := m.clip_a(ed.piste_boucle, tic)) and clip.boucle == ed.boucle:
                 local = m.local(clip, tic)
         if self.pages.currentIndex():
             self.partition.placer_tete(tic)

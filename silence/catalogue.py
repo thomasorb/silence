@@ -4,6 +4,7 @@ import importlib.util
 import inspect
 import json
 import os
+import sys
 from pathlib import Path
 
 from .editeur import generateur
@@ -46,6 +47,7 @@ class Catalogue:
             raise ErreurRack(f"L'instrument « {type_.removeprefix(PREFIXE)} » est introuvable.")
         spec = importlib.util.spec_from_file_location(f"silence_perso_{fichier.stem}", fichier)
         module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module  # sinon Numba ne sait pas relire au lancement suivant ce qu'il a compilé
         try:
             spec.loader.exec_module(module)
             return self._extraire(module)

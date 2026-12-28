@@ -685,3 +685,45 @@ def test_supprimer_des_notes_n_efface_pas_la_boucle(c, p):
     for _ in range(3):
         QTest.keyClick(p, K.Key_Delete)
     assert places(c) == [(0, 4)] and notes(c) == []
+
+
+# Une autre piste que celle de la boucle ouverte
+
+
+def peindre(c):
+    """Dessine tout, comme le fait le minuteur de la fenêtre."""
+    QApplication.processEvents()
+    c.fenetre.grab()
+    c.placer_tete(None)
+
+
+@pytest.mark.parametrize("vue", [0, 1], ids=["rouleau", "portee"])
+@pytest.mark.parametrize("piste", [1, 2], ids=["basse", "batterie"])
+def test_double_clic_sur_une_autre_piste_que_celle_de_la_boucle_ouverte(c, vue, piste):
+    clip, ed = creer(c, 4), c.edition
+    ed.ecrire_accords(0, "C^7 | F7")
+    c.vues[vue].click()
+    peindre(c)
+    m = ed.morceau
+    for place in (case(c.arrangement, 1, piste), QPointF(20, c.arrangement._y(piste) + 20)):  # la ligne vide, puis son nom
+        ed.choisir_clips([clip.id])
+        QTest.mouseClick(c.arrangement.viewport(), G, RIEN, place.toPoint())
+        peindre(c)
+        assert ed.piste == m.pistes[piste].id and ed.boucle == clip.boucle  # le piano reste ouvert
+        assert ed.piste_boucle == m.pistes[0].id and ed.origine == 4 * T and not c.rouleau.batterie
+        ed.suivre_passage(5 * T)
+        assert ed.extrait().pistes[0].id == m.pistes[0].id
+    neuf = creer(c, 1, piste)
+    peindre(c)
+    assert neuf.piste == ed.piste == ed.piste_boucle and ed.boucle == neuf.boucle != clip.boucle
+
+
+def test_ecrire_dans_la_boucle_ramene_a_sa_piste(c):
+    creer(c)
+    ed = c.edition
+    QTest.mouseClick(c.arrangement.viewport(), G, RIEN, case(c.arrangement, 1, 2).toPoint())
+    assert ed.est_batterie(ed.piste)
+    c.fenetre.joues.clear()
+    tirer(c.rouleau, point(c.rouleau, 1, 60))
+    assert ed.piste == ed.morceau.pistes[0].id and notes(c) == [(1, 1, 60)]
+    assert {canal for _, canal, _ in c.fenetre.joues} == {ed.morceau.pistes[0].canal}

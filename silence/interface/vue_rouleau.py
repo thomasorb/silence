@@ -36,7 +36,7 @@ class VueRouleau(VueTemps):
 
     @property
     def batterie(self):
-        return self.edition.est_batterie(self.edition.piste)
+        return self.edition.est_batterie(self.edition.piste_boucle)
 
     @property
     def h(self):
@@ -46,7 +46,7 @@ class VueRouleau(VueTemps):
         """Notes des lignes, de haut en bas."""
         if not self.batterie:
             return range(127, -1, -1)
-        sons = list(self.edition.sons(self.edition.piste))
+        sons = list(self.edition.sons(self.edition.piste_boucle))
         autres = sorted({n.note for n in self.boucle.notes} - set(sons)) if self.boucle else []
         return [*reversed(autres), *reversed(sons)]
 
@@ -80,7 +80,7 @@ class VueRouleau(VueTemps):
         self._regler_ascenseurs()
         self.horizontalScrollBar().setValue(0)
         hauteurs = [n.note for n in b.notes]
-        p = self.edition.morceau.piste(self.edition.piste)
+        p = self.edition.morceau.piste(self.edition.piste_boucle)
         milieu = (min(hauteurs) + max(hauteurs)) / 2 if hauteurs else 43 if p.cle == "fa" else 64
         self.verticalScrollBar().setValue(0 if self.batterie else round((127 - milieu + 0.5) * self.h - r.height() / 2))
         super().actualiser()
@@ -175,7 +175,7 @@ class VueRouleau(VueTemps):
         q.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()))
 
     def _touches(self, q, visibles, bat):
-        sons = self.edition.sons(self.edition.piste) if bat else {}
+        sons = self.edition.sons(self.edition.piste_boucle) if bat else {}
         for i, note in visibles:
             r = QRectF(0, self.HAUT + i * self.h - self.dy, self.GAUCHE - 1, self.h)
             if bat:
@@ -243,6 +243,8 @@ class VueRouleau(VueTemps):
         maj, ctrl = (bool(e.modifiers() & k) for k in (Qt.KeyboardModifier.ShiftModifier, Qt.KeyboardModifier.ControlModifier))
         if self.clic_accord(e):
             return
+        if ed.piste != ed.piste_boucle:  # on revient travailler sur cette boucle
+            ed.choisir_piste(ed.piste_boucle)
         if p.y() < self.HAUT:
             if abs(p.x() - self.x(b.duree)) < 9:
                 self._geste = ("fin",)
@@ -274,7 +276,7 @@ class VueRouleau(VueTemps):
             ed.choisir_notes(ed.notes if (b.id, note) in ed.notes else {(b.id, note)})
             ed.level, self.curseur = note.level, note.debut
             if not bord:
-                ed.ecouter(ed.piste, note.note, note.level)
+                ed.ecouter(ed.piste_boucle, note.note, note.level)
             self._geste = ("duree" if bord else "corps", self.t(p.x()), note, set(ed.notes), maj, note.note)
 
     def _ajouter(self, p):
@@ -289,7 +291,7 @@ class VueRouleau(VueTemps):
         else:
             ed.choisir_notes({(b.id, n)}, True)
             self._geste = ("neuve", n)
-        ed.ecouter(ed.piste, n.note, n.level)
+        ed.ecouter(ed.piste_boucle, n.note, n.level)
 
     def _loger(self, m, fin):
         """Écrire après la fin de la boucle l'allonge jusqu'à la mesure entière."""
@@ -306,7 +308,7 @@ class VueRouleau(VueTemps):
         if note != self._touche:
             self._touche = note
             if note is not None:
-                self.edition.ecouter(self.edition.piste, note)
+                self.edition.ecouter(self.edition.piste_boucle, note)
             self.actualiser()
 
     def _regler_niveau(self, p):
@@ -392,7 +394,7 @@ class VueRouleau(VueTemps):
         haut = self._note_a(p.y())
         if haut != entendue:
             self._geste = (*self._geste[:5], haut)
-            ed.ecouter(ed.piste, haut, note.level)
+            ed.ecouter(ed.piste_boucle, haut, note.level)
 
     def _tirer_fin(self, p):
         c, b = self.edition.composition, self.boucle

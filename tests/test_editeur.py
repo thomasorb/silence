@@ -1,3 +1,7 @@
+import os
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
@@ -118,3 +122,18 @@ def test_modifier_un_instrument_en_place(rack):
 
 def test_aide_de_chaque_micro_module():
     assert all(m.aide and m.titre for m in MICROS.values())
+
+
+def test_un_instrument_personnel_se_recharge_au_lancement_suivant(rack, tmp_path):
+    """Numba relit son cache dans un autre processus : le module doit y être retrouvable."""
+    noeuds = [("note", "note", {}), ("somme", "somme_voix", {}), ("fin", "sortie_audio", {})]
+    type_ = rack.catalogue.enregistrer(schema(noeuds, [["note", "porte", "somme", "entree"], ["somme", "sortie", "fin", "entree"]]))
+    code = f"""
+from silence.catalogue import Catalogue
+from silence.rack import Rack
+Rack(Catalogue({str(rack.catalogue.dossier)!r})).ajouter({type_!r})
+"""
+    env = {k: v for k, v in os.environ.items() if k != "NUMBA_CACHE_DIR"} | {"XDG_CACHE_HOME": str(tmp_path / "cache")}
+    for _ in range(2):
+        lance = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+        assert lance.returncode == 0, lance.stderr

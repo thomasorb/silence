@@ -18,7 +18,7 @@ def _choisir_cache():
         return
     empreinte = hashlib.sha1(str(Path(__file__).parent).encode())
     for fichier in sorted(Path(__file__).parent.rglob("*.py")):
-        if fichier.parent.name in ("audio", "instruments") or fichier.stem in ("dsp", "instrument"):
+        if fichier.parent.name in ("audio", "instruments") or fichier.stem in ("dsp", "instrument", "catalogue"):
             empreinte.update(fichier.read_bytes())
     nom = "numba-verifie" if os.environ.get("NUMBA_BOUNDSCHECK") else "numba"  # les tests ont leur propre code
     racine = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "silence" / nom
