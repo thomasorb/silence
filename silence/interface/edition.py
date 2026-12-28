@@ -83,10 +83,15 @@ class Edition(QObject):
         self.level = 0.75
         self.presse = None  # ("clips", …) ou ("notes", …)
         self.ecoute_seule = False
+        self.place = 0  # où l'on se trouve dans le morceau : on y colle, et on y reste en changeant de mode
+        self._origine = 0  # début du passage de la boucle à l'écran, dans le morceau
+        self.harmonie = True  # montre les notes de la gamme et de l'accord
         # Branchés par la fenêtre.
         self.jouer = lambda genre, canal, note, level: None
         self.aller = lambda tic: None
         self.sons = lambda piste: {}
+        self.ouvrir = lambda: None  # montre l'éditeur de la boucle choisie
+        self.grille = lambda: None  # la grille du pilote
         composition.au_changement = self._musique_changee
         self._reprendre()
 
@@ -146,11 +151,73 @@ class Edition(QObject):
         self.clips = set(clips)
         if clips:
             c = self.morceau.clip(clips[-1])
-            if c.boucle != self.boucle:
-                self.notes = set()
+            self.notes = {(b, n) for b, n in self.notes if b == c.boucle}
             self.boucle, self.piste = c.boucle, c.piste
+            if not self._passe_a(c, self._origine):
+                self._origine = c.debut - c.decalage
         self._regler_ecoute()
         self.change.emit()
+
+    def choisir_boucle_a(self, piste, t):
+        """Choisit le clip joué à cet instant, et le passage de sa boucle. Renvoie le clip, ou None."""
+        clip = self.morceau.clip_a(piste, t)
+        if clip:
+            self._origine = t - self.morceau.local(clip, t)
+            self.choisir_clips([clip.id])
+        return clip
+
+    # Passage de la boucle à l'écran : une boucle répétée peut passer sous plusieurs accords
+
+    def _passe_a(self, clip, origine):
+        d = self.morceau.boucle(clip.boucle).duree
+        return clip.debut < origine + d and origine < clip.fin and (origine - clip.debut + clip.decalage) % d == 0
+
+    @property
+    def origine(self):
+        """Où commence, dans le morceau, le passage à l'écran de la boucle ouverte. None sans boucle."""
+        clips = [c for c in self.morceau.clips_de(self.piste) if c.boucle == self.boucle]
+        if not clips:
+            return None
+        if not any(self._passe_a(c, self._origine) for c in clips):
+            c = next((c for c in clips if c.id in self.clips), clips[0])
+            self._origine = c.debut - c.decalage
+        return self._origine
+
+    def suivre_passage(self, tic):
+        """Montre les accords du passage qui s'entend."""
+        clip = self.morceau.clip_a(self.piste, tic)
+        if self.morceau.accords and clip and clip.boucle == self.boucle and not self.composition.en_geste:
+            origine = tic - self.morceau.local(clip, tic)
+            if origine != self.origine:
+                self._origine = origine
+                self.change.emit()
+
+    def extrait(self):
+        """La boucle ouverte toute seule, avec les accords du passage à l'écran. None sans boucle."""
+        return self.morceau.extrait(self.boucle, self.piste, self.origine) if self.boucle else None
+
+    # Accords
+
+    def ecrire_accords(self, t, texte):
+        """Écrit un accord ou une suite d'accords. Renvoie la place de la suite. Lève ErreurGrille."""
+        m, suite = self.morceau.ecrire_accords(t, texte)
+        self.composition.changer(m)
+        return suite
+
+    def place_d_accord(self, t):
+        """Où écrire un accord quand on clique en t : à la barre de mesure, ou au temps si elle a déjà le sien."""
+        m = self.morceau
+        barre = int(t // m.mesure) * m.mesure
+        return int(t // PAR_TEMPS) * PAR_TEMPS if any(a.debut == barre for a in m.accords) else barre
+
+    def montrer_harmonie(self, visible):
+        self.harmonie = visible
+        self.change.emit()
+
+    def couleur_a(self, m, t):
+        """La couleur à montrer à cet instant de `m`, ou None."""
+        pose = m.accord_a(t) if self.harmonie else None
+        return pose.couleur(m.armure) if pose else None
 
     def choisir_piste(self, piste):
         self.piste = piste

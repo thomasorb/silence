@@ -1,7 +1,7 @@
 """Le panneau pour composer : les boucles et leur arrangement, ou la partition du morceau."""
 from dataclasses import replace
 
-from PyQt6.QtCore import QSize, Qt
+from PyQt6.QtCore import QSize, Qt, QTimer
 from PyQt6.QtWidgets import (
     QButtonGroup, QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea, QSpinBox, QSplitter,
     QStackedWidget, QVBoxLayout, QWidget,
@@ -12,6 +12,7 @@ from ..pilote.composition import PAR_TEMPS, SWING_MAX, SWING_MIN
 from ..dsp import JOUE, RELACHE
 from ..rack import ErreurRack
 from . import theme
+from .actions import Actions
 from .edition import VALEURS, Edition, icone
 from .vue_arrangement import VueArrangement
 from .vue_partition import VuePartition
@@ -83,6 +84,11 @@ class Composeur(QWidget):
         self.pas_a_pas = False  # à l'arrêt, le clavier MIDI écrit sur la portée
         self.edition = Edition(composition, self)
         self.edition.sons = self._sons_de
+        self.edition.actions = Actions(self.edition, self)
+        self.edition.ouvrir = self._ouvrir_boucle
+        self.demander_mode = lambda mode: None
+        self.montrer_couleur = lambda couleur: None  # pour le clavier à l'écran
+        self._couleur = None
         self.rack_change = lambda: None
         self.erreur = lambda texte: None
         self._construire()
@@ -95,7 +101,6 @@ class Composeur(QWidget):
     def _construire(self):
         self.arrangement = VueArrangement(self.edition)
         self.arrangement.piste_demandee.connect(self._menu_piste)
-        self.arrangement.ouvert.connect(lambda: self._editeur().setFocus())
         self.rouleau = VueRouleau(self.edition)
         self.portee, self.zone_portee = self._partition(True)
         self.partition, zone_partition = self._partition(False)
@@ -189,6 +194,10 @@ class Composeur(QWidget):
         for w in (self.temps, self.armure, self.swing):
             ligne.addWidget(w)
         ligne.addStretch(1)
+        self.harmonie = bouton("Gammes", ed.montrer_harmonie, "Met en valeur les notes de l'accord (en vert) et celles de sa gamme (en bleu). "
+                               "Les accords s'écrivent au-dessus de la musique.", True)
+        self.harmonie.setChecked(True)
+        ligne.addWidget(self.harmonie)
         self.annuler = bouton("Annuler", ed.composition.annuler, "Ctrl+Z")
         self.refaire = bouton("Rétablir", ed.composition.refaire, "Ctrl+Maj+Z")
         ligne.addWidget(self.annuler)
@@ -231,6 +240,8 @@ class Composeur(QWidget):
         ligne.addWidget(self.choix_piste)
         ligne.addWidget(bouton("Ajouter une piste", lambda: self._menu_piste(
             self.choix_piste.mapToGlobal(self.choix_piste.rect().bottomRight()))))
+        ligne.addWidget(bouton("Faire une boucle", self.faire_boucle,
+                               "Fait une boucle des mesures qui contiennent les notes choisies, ou de la mesure du repère. Ctrl+B"))
         ligne.addStretch(1)
         self.pas.append(self._bouton_pas_a_pas())
         ligne.addWidget(self.pas[1])
@@ -270,12 +281,10 @@ class Composeur(QWidget):
         ed, m = self.edition, self.edition.morceau
         if ed.composition.seule or ed.composition.zone:
             return None, None
-        if self.pages.currentIndex():
-            curseur = self.partition.curseur
-            return None, curseur[1] // m.mesure * m.mesure if curseur else None
         clips = [m.clip(c) for c in ed.clips]
         if not clips:
-            return None, None
+            curseur = self.partition.curseur if self.pages.currentIndex() else None
+            return None, curseur[1] // m.mesure * m.mesure if curseur else None
         debut, fin = min(c.debut for c in clips), max(c.fin for c in clips)
         if len(clips) == 1:  # une seule fois la boucle : on l'entend revenir, et tout ce qu'on joue y entre
             fin = min(fin, debut + m.boucle(clips[0].boucle).duree)
@@ -288,9 +297,43 @@ class Composeur(QWidget):
         self.pas[0].setVisible(bool(rang))
 
     def montrer(self, mode):
-        """« boucles » ou « partition »."""
-        self.pages.setCurrentIndex(int(mode == "partition"))
+        """« boucles » ou « partition ». On reste au même endroit de la musique."""
+        partition, ed = mode == "partition", self.edition
+        change = partition != bool(self.pages.currentIndex())
+        self.pages.setCurrentIndex(int(partition))
         self.aide.clear()
+        if not change or ed.piste is None:
+            return
+        if partition:
+            t = ed.place
+            self.partition.setFocus()
+            # Une fois la page mise en place, pour que le défilement connaisse sa hauteur.
+            QTimer.singleShot(0, lambda: ed.morceau.piste(ed.piste) and self.partition.viser(ed.piste, t))
+        elif self.partition.curseur:
+            piste, t = self.partition.curseur
+            m = ed.morceau
+            clip = m.clip_a(piste, t) or m.clip_a(piste, max(0, t - 1))  # le repère est souvent juste après la dernière note
+            if clip and clip.id not in ed.clips:
+                ed.choisir_boucle_a(piste, max(clip.debut, min(t, clip.fin - 1)))
+            elif not clip:
+                ed.choisir_piste(piste)
+            ed.place = t
+            QTimer.singleShot(0, lambda: self.arrangement.montrer_place(t))
+
+    def _ouvrir_boucle(self):
+        if self.pages.currentIndex():
+            self.demander_mode("boucles")
+        self._editeur().setFocus()
+
+    def faire_boucle(self):
+        ed, c = self.edition, self.edition.composition
+        if self.pages.currentIndex():
+            self.edition.actions.faire_boucle(*self.partition.passage())
+        elif ed.clips:
+            clips = [ed.morceau.clip(x) for x in ed.clips]
+            ed.actions.faire_boucle(min(x.debut for x in clips), max(x.fin for x in clips))
+        else:
+            ed.actions.faire_boucle(*(c.zone or (ed.place, ed.place + 1)))
 
     def _editeur(self):
         return self.portee if self.editeurs.currentIndex() else self.rouleau
@@ -336,6 +379,8 @@ class Composeur(QWidget):
             local, tic = tic, None
         else:
             local = None
+            if tic is not None:
+                ed.suivre_passage(int(tic))
             if tic is not None and ed.boucle and (clip := m.clip_a(ed.piste, tic)) and clip.boucle == ed.boucle:
                 local = m.local(clip, tic)
         if self.pages.currentIndex():
@@ -343,6 +388,20 @@ class Composeur(QWidget):
         else:
             self.arrangement.placer_tete(tic)
             self._editeur().placer_tete(local)
+        self._suivre_harmonie(tic, local)
+
+    def _suivre_harmonie(self, tic, local):
+        """Montre sur le clavier l'accord qui s'entend ou, à l'arrêt, celui de l'endroit où l'on écrit."""
+        ed, t = self.edition, tic
+        if t is None and ed.boucle and not self.pages.currentIndex():
+            vue = self._editeur()
+            if local is None:
+                local = vue.curseur if vue is self.rouleau else vue.curseur[1] if vue.curseur else 0
+            t = ed.origine + local
+        couleur = None if ed.est_batterie(ed.piste) else ed.couleur_a(ed.morceau, ed.place if t is None else t)
+        if couleur != self._couleur:
+            self._couleur = couleur
+            self.montrer_couleur(couleur)
 
     # Réglages
 

@@ -9,8 +9,12 @@ Annuler revient donc à reprendre l'ancien, et le fil du pilote peut lire le
 morceau pendant que l'interface en prépare un autre.
 """
 import itertools
+from bisect import bisect_right
 from dataclasses import dataclass, field, replace
 from functools import cached_property
+
+from .grille import lire_texte
+from .harmonie import GAMMES, couleur_de, lire_accord
 
 PAR_TEMPS = 96  # tics par noire : tombe juste pour les triples croches et les triolets
 NB_COULEURS = 8
@@ -18,6 +22,7 @@ CLES = {"sol": "Clé de sol", "fa": "Clé de fa", "piano": "Piano, deux portées
 SWING_MIN, SWING_MAX = 0.5, 0.75
 _HISTOIRE_MAX = 300
 _SANS_FIN = 1 << 40
+SANS_ACCORD = "N.C."
 
 _numeros = itertools.count(1)
 
@@ -84,6 +89,19 @@ class Evenement:
     passage: int  # 0 la première fois que la boucle passe
 
 
+@dataclass(frozen=True)
+class AccordPose:
+    """Un accord écrit au-dessus de la musique. Il dure jusqu'au suivant."""
+
+    debut: int
+    texte: str  # écrit comme dans une grille, « N.C. » pour aucun accord
+    gamme: str = ""  # clé de GAMMES, vide pour la gamme habituelle
+    tenu: bool = False  # commencé avant ce qu'on regarde
+
+    def couleur(self, armure):
+        return couleur_de(self.texte, armure, self.gamme)
+
+
 def cle_pour(nom, canal):
     if canal == 10:
         return "batterie"
@@ -113,6 +131,7 @@ class Morceau:
     temps: int = 4  # noires par mesure
     armure: int = 0  # dièses à la clé, ou bémols en négatif
     swing: float = 0.5
+    accords: tuple = ()  # AccordPose, dans l'ordre
 
     # Lecture
 
@@ -151,6 +170,11 @@ class Morceau:
     def fin(self):
         """Fin du dernier clip, arrondie à la mesure. Au moins une mesure."""
         return self.arrondir(max((c.fin for c in self.clips), default=1))
+
+    @property
+    def fin_ecrite(self):
+        """Comme `fin`, en comptant aussi les accords notés plus loin."""
+        return max(self.fin, self.arrondir(self.accords[-1].debut + 1)) if self.accords else self.fin
 
     def arrondir(self, t):
         """La barre de mesure à t, ou la suivante."""
@@ -192,11 +216,64 @@ class Morceau:
         s = self.swing
         return t // PAR_TEMPS + (f * 2 * s if f < 0.5 else s + (f - 0.5) * 2 * (1 - s))
 
-    def extrait(self, boucle, piste):
-        """La boucle toute seule, comme un petit morceau."""
+    def extrait(self, boucle, piste, origine=None):
+        """La boucle toute seule, comme un petit morceau.
+
+        Avec `origine`, le début d'un de ses passages, elle garde les accords qui l'accompagnent là.
+        """
         b, p = self.boucle(boucle), self.piste(piste)
         return replace(self, pistes=(replace(p, muette=False, seule=False),), boucles=(b,),
-                       clips=(Clip(0, piste, boucle, 0, b.duree),))
+                       clips=(Clip(0, piste, boucle, 0, b.duree),),
+                       accords=() if origine is None else tuple(
+                           replace(a, debut=debut - origine, tenu=a.debut < debut)
+                           for debut, _, a in self.harmonies(origine, origine + b.duree)))
+
+    # Accords
+
+    def harmonies(self, a, b):
+        """(début, fin, accord) entre a et b, en commençant par celui qui tient déjà."""
+        debuts = [x.debut for x in self.accords]
+        i, resultat = max(0, bisect_right(debuts, a) - 1), []
+        for x, suivant in zip(self.accords[i:], [*debuts[i + 1:], b]):
+            if x.debut >= b:
+                break
+            if min(suivant, b) > max(x.debut, a):
+                resultat.append((max(x.debut, a), min(suivant, b), x))
+        return resultat
+
+    def accord_a(self, t):
+        """L'accord qui tient à cet instant, ou None."""
+        return next((x for *_, x in self.harmonies(t, t + 1)), None)
+
+    def poser_accords(self, a, b, neufs=()):
+        """Remplace les accords écrits entre a et b."""
+        gardes = [x for x in self.accords if not a <= x.debut < b]
+        return replace(self, accords=tuple(sorted([*gardes, *neufs], key=lambda x: x.debut)))
+
+    def ecrire_accords(self, t, texte):
+        """Écrit un accord à cet instant, ou toute une suite. Renvoie (morceau, place de la suite).
+
+        « D-7 G7 » se partage la mesure, « D-7 | G7 » en prend deux, et un texte
+        vide efface. Lève ErreurGrille si un symbole est inconnu.
+        """
+        barre = t // self.mesure * self.mesure
+        mots = texte.replace("|", " | ").split()
+        if not [x for x in mots if x != "|"] or mots == ["%"]:
+            return self.poser_accords(t, t + 1), barre + self.mesure
+        mesures = lire_texte(" ".join(mots), temps=self.temps).mesures
+        if len(mots) == 1:
+            ancien = next((x for x in self.accords if x.debut == t), None)
+            ecrit = _texte_accord(mesures[0].accords[0][1])
+            neuf = AccordPose(t, ecrit, ancien.gamme if ancien and ancien.texte == ecrit else "")
+            return self.poser_accords(t, t + 1, [neuf]), barre + self.mesure
+        fin = barre + len(mesures) * self.mesure
+        return self.poser_accords(barre, fin, _suite_d_accords(mesures, barre, self.mesure)), fin
+
+    def accords_de_grille(self, grille, t=0):
+        """Écrit les accords d'une grille, reprises déroulées, à partir de la mesure qui contient t."""
+        barre = t // self.mesure * self.mesure
+        mesures = [grille.mesures[i] for i in grille.forme()]
+        return self.poser_accords(barre, barre + len(mesures) * self.mesure, _suite_d_accords(mesures, barre, self.mesure))
 
     # Pistes
 
@@ -312,6 +389,16 @@ class Morceau:
             neufs.append(self._apres(c, max(avant, min(c.debut + delta, c.fin - min(mini, c.duree)))))
         return self._remplacer(neufs)
 
+    def boucler(self, piste, a, b):
+        """Fait une boucle de ce qu'une piste joue entre a et b. Renvoie (morceau, clip)."""
+        clip = self.clip_a(piste, a)
+        if clip and (clip.debut, clip.fin, clip.decalage) == (a, b, 0) and self.boucle(clip.boucle).duree == b - a:
+            return self, clip.id
+        notes = [replace(e.note, debut=e.debut - a, duree=min(e.fin, b) - e.debut)
+                 for c in self.clips_de(piste) for e in self.notes_du_clip(c, a, b)]
+        m, ident = self.nouvelle_boucle(piste, a, b - a)
+        return m.changer_notes(m.clip(ident).boucle, neuves=notes), ident
+
     def retirer(self, ids):
         return replace(self, clips=tuple(c for c in self.clips if c.id not in ids))._menage()
 
@@ -417,6 +504,7 @@ class Morceau:
             "pistes": [vars_(p) for p in self.pistes],
             "boucles": [{**vars_(b), "notes": [[n.debut, n.duree, n.note, round(n.level, 4)] for n in b.notes]} for b in self.boucles],
             "clips": [vars_(c) for c in self.clips],
+            "accords": [[a.debut, a.texte, a.gamme] for a in self.accords],
         }
 
     @classmethod
@@ -442,9 +530,27 @@ class Morceau:
                                   int(c.get("decalage", 0)) % durees[boucle]))
             for c in clips:  # un à un : un fichier retouché à la main peut contenir des chevauchements
                 m = replace(m, boucles=boucles).poser([c])
+            accords = {max(0, int(t)): AccordPose(max(0, int(t)), str(a), g if g in GAMMES else "")
+                       for t, a, g in d.get("accords", ()) if a == SANS_ACCORD or lire_accord(str(a))}
+            m = replace(m, accords=tuple(accords[t] for t in sorted(accords)))
             return m._menage()
         except (KeyError, TypeError, AttributeError) as e:
             raise ValueError("composition illisible") from e
+
+
+def _texte_accord(accord):
+    return accord.texte if accord else SANS_ACCORD
+
+
+def _suite_d_accords(mesures, debut, duree):
+    """Les accords de ces mesures. Un accord qui se répète n'est écrit qu'une fois."""
+    poses = []
+    for k, mesure in enumerate(mesures):
+        for t, accord in mesure.accords:
+            texte = _texte_accord(accord)
+            if t * PAR_TEMPS < duree and (not poses or poses[-1].texte != texte):
+                poses.append(AccordPose(debut + k * duree + t * PAR_TEMPS, texte))
+    return poses
 
 
 def vars_(objet):

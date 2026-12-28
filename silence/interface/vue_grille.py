@@ -1,6 +1,4 @@
 """La grille d'accords à l'écran, avec la mesure en cours allumée."""
-import re
-
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QPainter, QPen
 from PyQt6.QtWidgets import (
@@ -9,15 +7,9 @@ from PyQt6.QtWidgets import (
 
 from ..pilote.grille import ErreurGrille, lire_texte
 from . import theme
+from .symboles import joli
 
 _HAUT, _BORD = 58, 12
-
-
-def joli(texte):
-    """Écrit un accord avec les signes habituels du jazz."""
-    texte = re.sub(r"(?<=[A-G])b|b(?=\d)", "♭", texte)
-    return texte.replace("^7", "Δ").replace("^", "Δ").replace("h7", "ø").replace("h", "ø").replace("o7", "°7").replace(
-        "o", "°").replace("#", "♯").replace("-", "–")
 
 
 class VueGrille(QWidget):

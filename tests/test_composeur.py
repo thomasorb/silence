@@ -1,5 +1,5 @@
 import pytest
-from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 from test_interface import app, appareil, fenetre  # noqa: F401
@@ -342,6 +342,7 @@ def test_affichage_dans_tous_les_cas(c, p, fenetre):  # noqa: F811
         for piste in m.pistes:
             for _ in range(25):
                 m, _, _ = m.ecrire(piste.id, h.randrange(0, 60 * T, 4), h.randrange(4, 300, 4), h.randrange(20, 100))
+        m, _ = m.ecrire_accords(0, "D-7 G7 | C^7 | NC | F#h7 B7b9 | Bb13")
         c.edition.composition.changer(m)
         for mode in ("partition", "boucles"):
             fenetre.changer_mode(mode)
@@ -512,3 +513,175 @@ def test_caler_des_notes(c):
     c.rouleau.setFocus()
     QTest.keyClick(c.rouleau, K.Key_Q)
     assert notes(c) == [(1, 1, 60), (3, 1, 62)]
+
+
+# Accords
+
+
+def bande(v, t):
+    """Point de la bande des accords, dans l'arrangement ou le piano roll."""
+    return QPointF(v.x(t * T) + 3, v.REGLE + 10).toPoint()
+
+
+def accords(c):
+    return [(a.debut / T, a.texte) for a in c.edition.morceau.accords]
+
+
+def taper(vue, texte, touche=K.Key_Return):
+    assert vue.saisie.isVisible()
+    vue.saisie.setText(texte)
+    QTest.keyClick(vue.saisie, touche)
+
+
+def test_ecrire_des_accords_dans_l_arrangement(c):
+    a = c.arrangement
+    QTest.mouseClick(a.viewport(), G, RIEN, bande(a, 5))
+    taper(a, "Dm7", K.Key_Tab)
+    taper(a, "G7", K.Key_Tab)  # la mesure suivante
+    taper(a, "C^7")
+    assert accords(c) == [(4, "D-7"), (8, "G7"), (12, "C^7")] and not a.saisie.isVisible()
+    QTest.mouseClick(a.viewport(), G, RIEN, bande(a, 10.3))  # la mesure a déjà le sien : au temps
+    taper(a, "H7")
+    assert a.saisie.isVisible() and "Accord inconnu" in c.aide.text()
+    taper(a, "Db7")
+    assert (10, "Db7") in accords(c)
+    QTest.mouseClick(a.viewport(), G, RIEN, bande(a, 4))
+    assert a.saisie.text() == "D-7"
+    taper(a, "")
+    assert (4, "D-7") not in accords(c)
+    c.edition.composition.annuler()
+    assert (4, "D-7") in accords(c)
+
+
+def test_accords_du_passage_dans_l_editeur(c):
+    clip, ed, r = creer(c, 4), c.edition, c.rouleau
+    ed.composition.changer(ed.morceau.etirer([clip.id], 4 * T))
+    ed.ecrire_accords(0, "C^7 | % | F7")
+    vus = lambda: [(d / T, p.texte) for d, _, p in r.accords()]  # noqa: E731
+    assert vus() == [(0, "C^7")]
+    QTest.mouseClick(c.arrangement.viewport(), G, RIEN, case(c.arrangement, 9).toPoint())  # la répétition
+    assert vus() == [(0, "F7")] and ed.origine == 8 * T
+    QTest.mouseClick(r.viewport(), G, RIEN, bande(r, 2))
+    taper(r, "Bb7")
+    assert (10, "Bb7") in accords(c) and vus() == [(0, "F7"), (2, "Bb7")]
+    ed.suivre_passage(5 * T)  # la lecture revient au premier passage
+    assert vus() == [(0, "C^7")]
+    c.placer_tete(None)
+    couleur = c.fenetre.clavier._couleur
+    assert [couleur.role(n) for n in (60, 62, 61)] == [2, 1, 0]
+    c.harmonie.click()
+    c.placer_tete(None)
+    assert c.fenetre.clavier._couleur is None
+
+
+def test_ecrire_des_accords_sur_la_partition(c, p):
+    sur = lambda t: QPointF(ou(p, 0, t, 40).x(), next(s.y for s in p.systemes for k, *_ in s.mesures if k == t // 4) + 8).toPoint()  # noqa: E731
+    QTest.mouseClick(p, G, RIEN, sur(6))
+    taper(p, "D-7 G7 | C^7")
+    assert accords(c) == [(4, "D-7"), (6, "G7"), (8, "C^7")]
+    QTest.mouseClick(p, G, RIEN, sur(6))
+    assert p.saisie.text() == "G7"
+    QTest.keyClick(p.saisie, K.Key_Escape)
+    c.fenetre.show()
+    QTest.mouseMove(p, ou(p, 0, 4, 38).toPoint())
+    assert c.aide.text().startswith("fa3 : tierce mineure de D–7")
+    assert not c.edition.morceau.clips  # aucune note écrite par ces clics
+
+
+def test_reprendre_la_grille(c, monkeypatch):
+    from PyQt6.QtWidgets import QMenu
+
+    def choisir(debut):
+        def exec_(menu, *_):
+            sous = [x for a in menu.actions() if a.menu() for x in a.menu().actions()]
+            next(a for a in [*menu.actions(), *sous] if a.text().startswith(debut)).trigger()
+
+        monkeypatch.setattr(QMenu, "exec", exec_)
+
+    choisir("Reprendre les accords")
+    a = c.arrangement
+    QTest.mouseClick(a.viewport(), D, RIEN, bande(a, 0))
+    grille = c.fenetre.pilote.grille
+    assert accords(c)[0] == (0, grille.mesures[0].accords[0][1].texte) and len(accords(c)) > 4
+    choisir("Mineur mélodique")
+    QTest.mouseClick(a.viewport(), D, RIEN, bande(a, 0))
+    assert c.edition.morceau.accords[0].gamme == "mineur mélodique"
+    choisir("Effacer tous")
+    QTest.mouseClick(a.viewport(), D, RIEN, bande(a, 0))
+    assert accords(c) == []
+
+
+# Boucles sur la partition
+
+
+def trait(p, t, piste=0, fin=False):
+    """Point du trait de couleur des boucles à l'instant t."""
+    i = next(i for i, x in enumerate(p.portees) if x.piste is p.morceau.pistes[piste])
+    s, x = next((s, x) for s in p.systemes if (x := p._abscisse(s, round(t * T), fin)) is not None)
+    return QPointF(x + (-3 if fin else 9), s.dessus[i] - 0.4 * p.e - 4)
+
+
+def test_faire_une_boucle_et_la_repeter_sur_la_partition(c, p):
+    for t, pas in ((0, 37), (1, 38), (2, 39), (3, 40)):
+        QTest.mouseClick(p, G, RIEN, ou(p, 0, t, pas).toPoint())
+    p.viser(c.edition.piste, T)
+    c.edition.choisir_notes(())
+    c.fenetre._faire_boucle()
+    clip, = c.edition.clips
+    assert places(c) == [(0, 4)]
+    tirer(p, trait(p, 4, fin=True), trait(p, 7, fin=True), trait(p, 12, fin=True))
+    assert places(c) == [(0, 12)] and [n[0] for n in morceau_joue(c)] == list(range(12))
+    assert c.edition.clips == {clip}
+    QTest.mouseClick(p, G, RIEN, ou(p, 0, 9, 45).toPoint())  # écrire dans une répétition change la boucle
+    assert not c.edition.clips and [n[0] for n in morceau_joue(c) if n[2] == 77] == [1, 5, 9]
+    tirer(p, trait(p, 12, fin=True), trait(p, 2, fin=True))
+    assert places(c) == [(0, 2)]
+
+
+def test_deplacer_copier_supprimer_une_boucle_sur_la_partition(c, p):
+    QTest.mouseDClick(p, G, RIEN, trait(p, 4).toPoint())
+    assert places(c) == [(4, 4)] and len(c.edition.clips) == 1
+    tirer(p, trait(p, 5), trait(p, 10), trait(p, 13))
+    assert places(c) == [(12, 4)]
+    tirer(p, trait(p, 13), trait(p, 6), trait(p, 1), touches=MAJ)
+    assert places(c) == [(0, 4), (12, 4)] and len(c.edition.morceau.boucles) == 1
+    QTest.keyClick(p, K.Key_D, CTRL)
+    assert places(c) == [(0, 4), (4, 4), (12, 4)]
+    QTest.keyClick(p, K.Key_Delete)
+    assert places(c) == [(0, 4), (12, 4)]
+    QTest.mouseClick(p, G, RIEN, trait(p, 13).toPoint())
+    QTest.keyClick(p, K.Key_C, CTRL)
+    QTest.mouseClick(p, G, RIEN, trait(p, 9, 1).toPoint())  # dans le vide, sur la basse
+    QTest.keyClick(p, K.Key_V, CTRL)
+    assert places(c, 1) == [(8, 4)]
+
+
+def test_changer_de_mode_garde_la_place(c, p):
+    f, ed = c.fenetre, c.edition
+    for t in (0, 40):
+        QTest.mouseClick(p, G, RIEN, ou(p, 0, t, 38).toPoint()) if t == 0 else ed.composition.changer(
+            ed.morceau.nouvelle_boucle(ed.piste, t * T)[0])
+    p.viser(ed.piste, 41 * T)
+    f.changer_mode("boucles")
+    QTest.qWait(20)
+    clip = ed.morceau.clip_a(ed.piste, 41 * T)
+    assert ed.clips == {clip.id} and ed.boucle == clip.boucle
+    a = c.arrangement
+    assert a.GAUCHE <= a.x(41 * T) <= a.viewport().width()
+    QTest.mouseClick(a.viewport(), G, RIEN, QPointF(a.x(43 * T), a._y(0) + 35).toPoint())
+    f.changer_mode("partition")
+    QTest.qWait(20)
+    assert p.curseur == (ed.piste, 40 * T) and ed.clips == {clip.id}
+    s, _ = p._ou_est(40 * T)
+    assert p.visibleRegion().boundingRect().intersects(QRectF(0, s.y + 30, 50, s.hauteur - 60).toRect())
+    QTest.mouseDClick(p, G, RIEN, trait(p, 41).toPoint())  # éditer la boucle : retour au piano roll
+    assert f.mode == "boucles" and ed.boucle == clip.boucle
+
+
+def test_supprimer_des_notes_n_efface_pas_la_boucle(c, p):
+    creer_clip = c.edition.actions.nouvelle_boucle
+    creer_clip(c.edition.piste, 0)
+    QTest.mouseClick(p, G, RIEN, ou(p, 0, 0, 38).toPoint())
+    for _ in range(3):
+        QTest.keyClick(p, K.Key_Delete)
+    assert places(c) == [(0, 4)] and notes(c) == []
