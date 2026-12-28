@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "silence"
-version = "0.8.1"
+version = "0.9.0"
 description = "Silence, DAW Linux modulaire : grilles de jazz, boucles, partition, rack d'instruments et éditeur"
 requires-python = ">=3.10"
 dependencies = ["numpy", "numba>=0.60", "PyQt6", "soundfile>=0.12"]
@@ -20,6 +20,7 @@ include = ["silence*"]
 
 [tool.setuptools.package-data]
 "silence.interface" = ["polices/*"]
+"silence.exemples" = ["*.silence"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

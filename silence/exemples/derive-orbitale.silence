@@ -1,0 +1,1841 @@
+{
+ "version": 1,
+ "appareils": [
+  {
+   "id": 1,
+   "type": "nappe",
+   "nom": "Nappe orbitale",
+   "canal": 1,
+   "reglages": {
+    "brillance": 900.0,
+    "mouvement": 0.6,
+    "desaccord": 0.06,
+    "corps": 0.5,
+    "attaque": 3.5,
+    "declin": 6.0,
+    "soutien": 0.8,
+    "relache": 5.0,
+    "volume": 0.7
+   },
+   "fichiers": {}
+  },
+  {
+   "id": 2,
+   "type": "synthe",
+   "nom": "Basse profonde",
+   "canal": 2,
+   "reglages": {
+    "onde": 1.0,
+    "attaque": 2.0,
+    "declin": 6.0,
+    "volume": 0.6,
+    "soutien": 0.75,
+    "relache": 3.0
+   },
+   "fichiers": {}
+  },
+  {
+   "id": 3,
+   "type": "cloches",
+   "nom": "Cloches d'étoiles",
+   "canal": 3,
+   "reglages": {
+    "eclat": 0.35,
+    "largeur": 0.8,
+    "attaque": 0.006,
+    "declin": 6.0,
+    "soutien": 0.0,
+    "relache": 3.5,
+    "volume": 0.55
+   },
+   "fichiers": {}
+  },
+  {
+   "id": 4,
+   "type": "signal",
+   "nom": "Signal lointain",
+   "canal": 4,
+   "reglages": {
+    "glisse": 0.12,
+    "vibrato": 0.14,
+    "air": 0.15,
+    "attaque": 1.1,
+    "declin": 4.0,
+    "soutien": 0.75,
+    "relache": 2.5,
+    "volume": 0.45
+   },
+   "fichiers": {}
+  },
+  {
+   "id": 5,
+   "type": "souffle",
+   "nom": "Souffle cosmique",
+   "canal": 5,
+   "reglages": {
+    "couleur": 420.0,
+    "resonance": 0.86,
+    "derive": 0.05,
+    "attaque": 7.0,
+    "declin": 5.0,
+    "soutien": 0.85,
+    "relache": 8.0,
+    "volume": 0.75
+   },
+   "fichiers": {}
+  },
+  {
+   "id": 6,
+   "type": "delay",
+   "nom": "Écho",
+   "canal": 0,
+   "reglages": {
+    "temps": 0.75,
+    "retour": 0.55,
+    "mix": 0.42
+   },
+   "fichiers": {}
+  },
+  {
+   "id": 7,
+   "type": "melangeur",
+   "nom": "Mélangeur",
+   "canal": 0,
+   "reglages": {
+    "volume_1": 0.8,
+    "volume_2": 0.65,
+    "volume_3": 0.7,
+    "volume_4": 0.38,
+    "volume_5": 0.95,
+    "volume_6": 0.8,
+    "volume_7": 0.8,
+    "volume_8": 0.8,
+    "panoramique_1": 0.5,
+    "panoramique_2": 0.5,
+    "panoramique_3": 0.5,
+    "panoramique_4": 0.5,
+    "panoramique_5": 0.5,
+    "panoramique_6": 0.5,
+    "panoramique_7": 0.5,
+    "panoramique_8": 0.5,
+    "envoi_1": 0.55,
+    "envoi_2": 0.12,
+    "envoi_3": 0.8,
+    "envoi_4": 0.9,
+    "envoi_5": 0.6,
+    "envoi_6": 0.0,
+    "envoi_7": 0.0,
+    "envoi_8": 0.0
+   },
+   "fichiers": {}
+  },
+  {
+   "id": 8,
+   "type": "reverb",
+   "nom": "Grand vide",
+   "canal": 0,
+   "reglages": {
+    "taille": 0.93,
+    "amortissement": 0.5,
+    "mix": 1.0
+   },
+   "fichiers": {}
+  },
+  {
+   "id": 9,
+   "type": "sortie",
+   "nom": "Sortie audio",
+   "canal": 0,
+   "reglages": {},
+   "fichiers": {}
+  }
+ ],
+ "cables": [
+  [
+   1,
+   "sortie_gauche",
+   7,
+   "entree_gauche_1"
+  ],
+  [
+   1,
+   "sortie_droite",
+   7,
+   "entree_droite_1"
+  ],
+  [
+   2,
+   "sortie",
+   7,
+   "entree_gauche_2"
+  ],
+  [
+   2,
+   "sortie",
+   7,
+   "entree_droite_2"
+  ],
+  [
+   3,
+   "sortie_gauche",
+   6,
+   "entree_gauche"
+  ],
+  [
+   6,
+   "sortie_gauche",
+   7,
+   "entree_gauche_3"
+  ],
+  [
+   3,
+   "sortie_droite",
+   6,
+   "entree_droite"
+  ],
+  [
+   6,
+   "sortie_droite",
+   7,
+   "entree_droite_3"
+  ],
+  [
+   4,
+   "sortie_gauche",
+   7,
+   "entree_gauche_4"
+  ],
+  [
+   4,
+   "sortie_droite",
+   7,
+   "entree_droite_4"
+  ],
+  [
+   5,
+   "sortie_gauche",
+   7,
+   "entree_gauche_5"
+  ],
+  [
+   5,
+   "sortie_droite",
+   7,
+   "entree_droite_5"
+  ],
+  [
+   7,
+   "sortie_gauche",
+   9,
+   "entree_gauche"
+  ],
+  [
+   7,
+   "sortie_envoi_gauche",
+   8,
+   "entree_gauche"
+  ],
+  [
+   8,
+   "sortie_gauche",
+   9,
+   "entree_gauche"
+  ],
+  [
+   7,
+   "sortie_droite",
+   9,
+   "entree_droite"
+  ],
+  [
+   7,
+   "sortie_envoi_droite",
+   8,
+   "entree_droite"
+  ],
+  [
+   8,
+   "sortie_droite",
+   9,
+   "entree_droite"
+  ]
+ ],
+ "pilote": {
+  "grille": null,
+  "tempo": 60.0,
+  "style": "swing",
+  "tours": 0,
+  "niveaux": {},
+  "volume": 80
+ },
+ "composition": {
+  "temps": 4,
+  "armure": 2,
+  "swing": 0.5,
+  "pistes": [
+   {
+    "id": 1,
+    "nom": "Nappe",
+    "canal": 1,
+    "cle": "piano",
+    "muette": false,
+    "seule": false
+   },
+   {
+    "id": 2,
+    "nom": "Basse",
+    "canal": 2,
+    "cle": "fa",
+    "muette": false,
+    "seule": false
+   },
+   {
+    "id": 3,
+    "nom": "Cloches",
+    "canal": 3,
+    "cle": "sol",
+    "muette": false,
+    "seule": false
+   },
+   {
+    "id": 4,
+    "nom": "Signal",
+    "canal": 4,
+    "cle": "sol",
+    "muette": false,
+    "seule": false
+   },
+   {
+    "id": 5,
+    "nom": "Souffle",
+    "canal": 5,
+    "cle": "sol",
+    "muette": false,
+    "seule": false
+   }
+  ],
+  "boucles": [
+   {
+    "id": 6,
+    "nom": "Ré lydien",
+    "duree": 768,
+    "notes": [
+     [
+      0,
+      768,
+      54,
+      0.62
+     ],
+     [
+      48,
+      720,
+      57,
+      0.62
+     ],
+     [
+      96,
+      672,
+      61,
+      0.62
+     ],
+     [
+      144,
+      624,
+      64,
+      0.62
+     ],
+     [
+      192,
+      576,
+      68,
+      0.66
+     ]
+    ],
+    "couleur": 0,
+    "phrase": false
+   },
+   {
+    "id": 9,
+    "nom": "Fa lydien",
+    "duree": 768,
+    "notes": [
+     [
+      0,
+      768,
+      55,
+      0.62
+     ],
+     [
+      48,
+      720,
+      57,
+      0.62
+     ],
+     [
+      96,
+      672,
+      60,
+      0.62
+     ],
+     [
+      144,
+      624,
+      64,
+      0.62
+     ],
+     [
+      192,
+      576,
+      71,
+      0.66
+     ]
+    ],
+    "couleur": 1,
+    "phrase": false
+   },
+   {
+    "id": 12,
+    "nom": "La♭ lydien",
+    "duree": 768,
+    "notes": [
+     [
+      0,
+      768,
+      55,
+      0.62
+     ],
+     [
+      48,
+      720,
+      58,
+      0.62
+     ],
+     [
+      96,
+      672,
+      60,
+      0.62
+     ],
+     [
+      144,
+      624,
+      63,
+      0.62
+     ],
+     [
+      192,
+      576,
+      74,
+      0.66
+     ]
+    ],
+    "couleur": 2,
+    "phrase": false
+   },
+   {
+    "id": 15,
+    "nom": "Mi mineur",
+    "duree": 384,
+    "notes": [
+     [
+      0,
+      384,
+      55,
+      0.62
+     ],
+     [
+      24,
+      360,
+      59,
+      0.62
+     ],
+     [
+      48,
+      336,
+      62,
+      0.62
+     ],
+     [
+      72,
+      312,
+      66,
+      0.62
+     ],
+     [
+      96,
+      288,
+      74,
+      0.66
+     ]
+    ],
+    "couleur": 3,
+    "phrase": false
+   },
+   {
+    "id": 18,
+    "nom": "La suspendu",
+    "duree": 384,
+    "notes": [
+     [
+      0,
+      384,
+      55,
+      0.62
+     ],
+     [
+      24,
+      360,
+      57,
+      0.62
+     ],
+     [
+      48,
+      336,
+      62,
+      0.62
+     ],
+     [
+      72,
+      312,
+      64,
+      0.62
+     ],
+     [
+      96,
+      288,
+      71,
+      0.66
+     ]
+    ],
+    "couleur": 4,
+    "phrase": false
+   },
+   {
+    "id": 21,
+    "nom": "Si♭ lydien",
+    "duree": 768,
+    "notes": [
+     [
+      0,
+      768,
+      53,
+      0.62
+     ],
+     [
+      48,
+      720,
+      57,
+      0.62
+     ],
+     [
+      96,
+      672,
+      62,
+      0.62
+     ],
+     [
+      144,
+      624,
+      64,
+      0.62
+     ],
+     [
+      192,
+      576,
+      72,
+      0.66
+     ]
+    ],
+    "couleur": 5,
+    "phrase": false
+   },
+   {
+    "id": 24,
+    "nom": "Sol mineur",
+    "duree": 768,
+    "notes": [
+     [
+      0,
+      768,
+      53,
+      0.62
+     ],
+     [
+      48,
+      720,
+      58,
+      0.62
+     ],
+     [
+      96,
+      672,
+      62,
+      0.62
+     ],
+     [
+      144,
+      624,
+      65,
+      0.62
+     ],
+     [
+      192,
+      576,
+      69,
+      0.66
+     ]
+    ],
+    "couleur": 6,
+    "phrase": false
+   },
+   {
+    "id": 27,
+    "nom": "Mi♭ lydien",
+    "duree": 768,
+    "notes": [
+     [
+      0,
+      768,
+      55,
+      0.62
+     ],
+     [
+      48,
+      720,
+      58,
+      0.62
+     ],
+     [
+      96,
+      672,
+      62,
+      0.62
+     ],
+     [
+      144,
+      624,
+      65,
+      0.62
+     ],
+     [
+      192,
+      576,
+      69,
+      0.66
+     ]
+    ],
+    "couleur": 7,
+    "phrase": false
+   },
+   {
+    "id": 30,
+    "nom": "Retour",
+    "duree": 768,
+    "notes": [
+     [
+      0,
+      768,
+      55,
+      0.62
+     ],
+     [
+      48,
+      720,
+      59,
+      0.62
+     ],
+     [
+      96,
+      672,
+      62,
+      0.62
+     ],
+     [
+      144,
+      624,
+      64,
+      0.62
+     ],
+     [
+      192,
+      576,
+      69,
+      0.66
+     ]
+    ],
+    "couleur": 0,
+    "phrase": false
+   },
+   {
+    "id": 33,
+    "nom": "Ré tenu",
+    "duree": 1536,
+    "notes": [
+     [
+      0,
+      1536,
+      38,
+      0.7
+     ]
+    ],
+    "couleur": 1,
+    "phrase": false
+   },
+   {
+    "id": 36,
+    "nom": "La♭",
+    "duree": 768,
+    "notes": [
+     [
+      0,
+      768,
+      32,
+      0.7
+     ]
+    ],
+    "couleur": 2,
+    "phrase": false
+   },
+   {
+    "id": 39,
+    "nom": "Mi",
+    "duree": 384,
+    "notes": [
+     [
+      0,
+      384,
+      40,
+      0.6
+     ]
+    ],
+    "couleur": 3,
+    "phrase": false
+   },
+   {
+    "id": 42,
+    "nom": "La court",
+    "duree": 384,
+    "notes": [
+     [
+      0,
+      384,
+      33,
+      0.7
+     ]
+    ],
+    "couleur": 4,
+    "phrase": false
+   },
+   {
+    "id": 45,
+    "nom": "Si♭",
+    "duree": 768,
+    "notes": [
+     [
+      0,
+      768,
+      34,
+      0.7
+     ]
+    ],
+    "couleur": 5,
+    "phrase": false
+   },
+   {
+    "id": 47,
+    "nom": "Sol",
+    "duree": 768,
+    "notes": [
+     [
+      0,
+      768,
+      31,
+      0.7
+     ]
+    ],
+    "couleur": 6,
+    "phrase": false
+   },
+   {
+    "id": 50,
+    "nom": "Mi♭",
+    "duree": 768,
+    "notes": [
+     [
+      0,
+      768,
+      39,
+      0.7
+     ]
+    ],
+    "couleur": 7,
+    "phrase": false
+   },
+   {
+    "id": 53,
+    "nom": "La",
+    "duree": 768,
+    "notes": [
+     [
+      0,
+      768,
+      33,
+      0.7
+     ]
+    ],
+    "couleur": 0,
+    "phrase": false
+   },
+   {
+    "id": 56,
+    "nom": "Étoiles ré",
+    "duree": 768,
+    "notes": [
+     [
+      144,
+      96,
+      80,
+      0.6
+     ],
+     [
+      216,
+      96,
+      85,
+      0.4
+     ],
+     [
+      480,
+      96,
+      88,
+      0.5
+     ]
+    ],
+    "couleur": 1,
+    "phrase": false
+   },
+   {
+    "id": 59,
+    "nom": "Étoiles fa",
+    "duree": 768,
+    "notes": [
+     [
+      96,
+      96,
+      83,
+      0.6
+     ],
+     [
+      240,
+      96,
+      88,
+      0.4
+     ],
+     [
+      528,
+      96,
+      79,
+      0.45
+     ]
+    ],
+    "couleur": 2,
+    "phrase": false
+   },
+   {
+    "id": 62,
+    "nom": "Étoiles la♭",
+    "duree": 768,
+    "notes": [
+     [
+      144,
+      96,
+      86,
+      0.6
+     ],
+     [
+      288,
+      96,
+      84,
+      0.45
+     ],
+     [
+      576,
+      96,
+      79,
+      0.4
+     ]
+    ],
+    "couleur": 3,
+    "phrase": false
+   },
+   {
+    "id": 65,
+    "nom": "Étoiles mi",
+    "duree": 384,
+    "notes": [
+     [
+      96,
+      96,
+      90,
+      0.4
+     ],
+     [
+      240,
+      96,
+      83,
+      0.5
+     ]
+    ],
+    "couleur": 4,
+    "phrase": false
+   },
+   {
+    "id": 68,
+    "nom": "Étoiles la",
+    "duree": 384,
+    "notes": [
+     [
+      96,
+      96,
+      88,
+      0.5
+     ],
+     [
+      288,
+      96,
+      86,
+      0.35
+     ]
+    ],
+    "couleur": 5,
+    "phrase": false
+   },
+   {
+    "id": 71,
+    "nom": "Étoiles si♭",
+    "duree": 768,
+    "notes": [
+     [
+      432,
+      96,
+      88,
+      0.5
+     ],
+     [
+      504,
+      96,
+      84,
+      0.35
+     ]
+    ],
+    "couleur": 6,
+    "phrase": false
+   },
+   {
+    "id": 74,
+    "nom": "Étoiles sol",
+    "duree": 768,
+    "notes": [
+     [
+      192,
+      96,
+      81,
+      0.5
+     ],
+     [
+      624,
+      96,
+      77,
+      0.4
+     ]
+    ],
+    "couleur": 7,
+    "phrase": false
+   },
+   {
+    "id": 77,
+    "nom": "Étoiles mi♭",
+    "duree": 768,
+    "notes": [
+     [
+      96,
+      96,
+      81,
+      0.5
+     ],
+     [
+      168,
+      96,
+      86,
+      0.4
+     ],
+     [
+      528,
+      96,
+      89,
+      0.5
+     ]
+    ],
+    "couleur": 0,
+    "phrase": false
+   },
+   {
+    "id": 80,
+    "nom": "Étoiles retour",
+    "duree": 768,
+    "notes": [
+     [
+      96,
+      96,
+      88,
+      0.45
+     ],
+     [
+      336,
+      96,
+      83,
+      0.4
+     ],
+     [
+      576,
+      96,
+      81,
+      0.3
+     ]
+    ],
+    "couleur": 1,
+    "phrase": false
+   },
+   {
+    "id": 83,
+    "nom": "Fil commun",
+    "duree": 2688,
+    "notes": [
+     [
+      0,
+      960,
+      69,
+      0.5
+     ],
+     [
+      960,
+      864,
+      72,
+      0.5
+     ],
+     [
+      1824,
+      672,
+      67,
+      0.5
+     ]
+    ],
+    "couleur": 2,
+    "phrase": false
+   },
+   {
+    "id": 85,
+    "nom": "Thème ré",
+    "duree": 768,
+    "notes": [
+     [
+      0,
+      144,
+      69,
+      0.5
+     ],
+     [
+      144,
+      336,
+      76,
+      0.62
+     ],
+     [
+      480,
+      96,
+      73,
+      0.55
+     ],
+     [
+      576,
+      192,
+      68,
+      0.5
+     ]
+    ],
+    "couleur": 3,
+    "phrase": false
+   },
+   {
+    "id": 87,
+    "nom": "Thème fa",
+    "duree": 768,
+    "notes": [
+     [
+      0,
+      144,
+      72,
+      0.5
+     ],
+     [
+      144,
+      336,
+      79,
+      0.62
+     ],
+     [
+      480,
+      96,
+      76,
+      0.55
+     ],
+     [
+      576,
+      192,
+      71,
+      0.5
+     ]
+    ],
+    "couleur": 4,
+    "phrase": false
+   },
+   {
+    "id": 89,
+    "nom": "Thème la♭",
+    "duree": 768,
+    "notes": [
+     [
+      0,
+      144,
+      75,
+      0.5
+     ],
+     [
+      144,
+      336,
+      82,
+      0.62
+     ],
+     [
+      480,
+      96,
+      79,
+      0.55
+     ],
+     [
+      576,
+      192,
+      74,
+      0.5
+     ]
+    ],
+    "couleur": 5,
+    "phrase": false
+   },
+   {
+    "id": 91,
+    "nom": "Sommet",
+    "duree": 768,
+    "notes": [
+     [
+      0,
+      240,
+      78,
+      0.6
+     ],
+     [
+      240,
+      144,
+      74,
+      0.5
+     ],
+     [
+      384,
+      336,
+      76,
+      0.5
+     ]
+    ],
+    "couleur": 6,
+    "phrase": false
+   },
+   {
+    "id": 93,
+    "nom": "Chute",
+    "duree": 3072,
+    "notes": [
+     [
+      96,
+      192,
+      72,
+      0.45
+     ],
+     [
+      288,
+      432,
+      76,
+      0.5
+     ],
+     [
+      768,
+      192,
+      74,
+      0.5
+     ],
+     [
+      960,
+      480,
+      69,
+      0.5
+     ],
+     [
+      1536,
+      144,
+      70,
+      0.5
+     ],
+     [
+      1680,
+      384,
+      77,
+      0.55
+     ],
+     [
+      2064,
+      192,
+      74,
+      0.5
+     ],
+     [
+      2304,
+      288,
+      76,
+      0.45
+     ],
+     [
+      2592,
+      336,
+      71,
+      0.4
+     ]
+    ],
+    "couleur": 7,
+    "phrase": false
+   },
+   {
+    "id": 95,
+    "nom": "Vent",
+    "duree": 1920,
+    "notes": [
+     [
+      0,
+      1536,
+      60,
+      0.6
+     ]
+    ],
+    "couleur": 0,
+    "phrase": false
+   },
+   {
+    "id": 98,
+    "nom": "Brume",
+    "duree": 1152,
+    "notes": [
+     [
+      0,
+      768,
+      60,
+      0.35
+     ]
+    ],
+    "couleur": 1,
+    "phrase": false
+   }
+  ],
+  "clips": [
+   {
+    "id": 7,
+    "piste": 1,
+    "boucle": 6,
+    "debut": 0,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 8,
+    "piste": 1,
+    "boucle": 6,
+    "debut": 6144,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 10,
+    "piste": 1,
+    "boucle": 9,
+    "debut": 768,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 11,
+    "piste": 1,
+    "boucle": 9,
+    "debut": 6912,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 13,
+    "piste": 1,
+    "boucle": 12,
+    "debut": 1536,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 14,
+    "piste": 1,
+    "boucle": 12,
+    "debut": 7680,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 16,
+    "piste": 1,
+    "boucle": 15,
+    "debut": 2304,
+    "duree": 384,
+    "decalage": 0
+   },
+   {
+    "id": 17,
+    "piste": 1,
+    "boucle": 15,
+    "debut": 8448,
+    "duree": 384,
+    "decalage": 0
+   },
+   {
+    "id": 19,
+    "piste": 1,
+    "boucle": 18,
+    "debut": 2688,
+    "duree": 384,
+    "decalage": 0
+   },
+   {
+    "id": 20,
+    "piste": 1,
+    "boucle": 18,
+    "debut": 8832,
+    "duree": 384,
+    "decalage": 0
+   },
+   {
+    "id": 22,
+    "piste": 1,
+    "boucle": 21,
+    "debut": 3072,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 23,
+    "piste": 1,
+    "boucle": 21,
+    "debut": 9216,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 25,
+    "piste": 1,
+    "boucle": 24,
+    "debut": 3840,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 26,
+    "piste": 1,
+    "boucle": 24,
+    "debut": 9984,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 28,
+    "piste": 1,
+    "boucle": 27,
+    "debut": 4608,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 29,
+    "piste": 1,
+    "boucle": 27,
+    "debut": 10752,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 31,
+    "piste": 1,
+    "boucle": 30,
+    "debut": 5376,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 32,
+    "piste": 1,
+    "boucle": 30,
+    "debut": 11520,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 34,
+    "piste": 2,
+    "boucle": 33,
+    "debut": 0,
+    "duree": 1536,
+    "decalage": 0
+   },
+   {
+    "id": 35,
+    "piste": 2,
+    "boucle": 33,
+    "debut": 6144,
+    "duree": 1536,
+    "decalage": 0
+   },
+   {
+    "id": 37,
+    "piste": 2,
+    "boucle": 36,
+    "debut": 1536,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 38,
+    "piste": 2,
+    "boucle": 36,
+    "debut": 7680,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 40,
+    "piste": 2,
+    "boucle": 39,
+    "debut": 2304,
+    "duree": 384,
+    "decalage": 0
+   },
+   {
+    "id": 41,
+    "piste": 2,
+    "boucle": 39,
+    "debut": 8448,
+    "duree": 384,
+    "decalage": 0
+   },
+   {
+    "id": 43,
+    "piste": 2,
+    "boucle": 42,
+    "debut": 2688,
+    "duree": 384,
+    "decalage": 0
+   },
+   {
+    "id": 44,
+    "piste": 2,
+    "boucle": 42,
+    "debut": 8832,
+    "duree": 384,
+    "decalage": 0
+   },
+   {
+    "id": 46,
+    "piste": 2,
+    "boucle": 45,
+    "debut": 9216,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 48,
+    "piste": 2,
+    "boucle": 47,
+    "debut": 3840,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 49,
+    "piste": 2,
+    "boucle": 47,
+    "debut": 9984,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 51,
+    "piste": 2,
+    "boucle": 50,
+    "debut": 4608,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 52,
+    "piste": 2,
+    "boucle": 50,
+    "debut": 10752,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 54,
+    "piste": 2,
+    "boucle": 53,
+    "debut": 5376,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 55,
+    "piste": 2,
+    "boucle": 53,
+    "debut": 11520,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 57,
+    "piste": 3,
+    "boucle": 56,
+    "debut": 0,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 58,
+    "piste": 3,
+    "boucle": 56,
+    "debut": 6144,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 60,
+    "piste": 3,
+    "boucle": 59,
+    "debut": 768,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 61,
+    "piste": 3,
+    "boucle": 59,
+    "debut": 6912,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 63,
+    "piste": 3,
+    "boucle": 62,
+    "debut": 1536,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 64,
+    "piste": 3,
+    "boucle": 62,
+    "debut": 7680,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 66,
+    "piste": 3,
+    "boucle": 65,
+    "debut": 2304,
+    "duree": 384,
+    "decalage": 0
+   },
+   {
+    "id": 67,
+    "piste": 3,
+    "boucle": 65,
+    "debut": 8448,
+    "duree": 384,
+    "decalage": 0
+   },
+   {
+    "id": 69,
+    "piste": 3,
+    "boucle": 68,
+    "debut": 2688,
+    "duree": 384,
+    "decalage": 0
+   },
+   {
+    "id": 70,
+    "piste": 3,
+    "boucle": 68,
+    "debut": 8832,
+    "duree": 384,
+    "decalage": 0
+   },
+   {
+    "id": 72,
+    "piste": 3,
+    "boucle": 71,
+    "debut": 3072,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 73,
+    "piste": 3,
+    "boucle": 71,
+    "debut": 9216,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 75,
+    "piste": 3,
+    "boucle": 74,
+    "debut": 3840,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 76,
+    "piste": 3,
+    "boucle": 74,
+    "debut": 9984,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 78,
+    "piste": 3,
+    "boucle": 77,
+    "debut": 4608,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 79,
+    "piste": 3,
+    "boucle": 77,
+    "debut": 10752,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 81,
+    "piste": 3,
+    "boucle": 80,
+    "debut": 5376,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 82,
+    "piste": 3,
+    "boucle": 80,
+    "debut": 11520,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 84,
+    "piste": 4,
+    "boucle": 83,
+    "debut": 384,
+    "duree": 2688,
+    "decalage": 0
+   },
+   {
+    "id": 86,
+    "piste": 4,
+    "boucle": 85,
+    "debut": 6144,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 88,
+    "piste": 4,
+    "boucle": 87,
+    "debut": 6912,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 90,
+    "piste": 4,
+    "boucle": 89,
+    "debut": 7680,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 92,
+    "piste": 4,
+    "boucle": 91,
+    "debut": 8448,
+    "duree": 768,
+    "decalage": 0
+   },
+   {
+    "id": 94,
+    "piste": 4,
+    "boucle": 93,
+    "debut": 9216,
+    "duree": 3072,
+    "decalage": 0
+   },
+   {
+    "id": 96,
+    "piste": 5,
+    "boucle": 95,
+    "debut": 2304,
+    "duree": 1920,
+    "decalage": 0
+   },
+   {
+    "id": 97,
+    "piste": 5,
+    "boucle": 95,
+    "debut": 8448,
+    "duree": 1920,
+    "decalage": 0
+   },
+   {
+    "id": 99,
+    "piste": 5,
+    "boucle": 98,
+    "debut": 0,
+    "duree": 1152,
+    "decalage": 0
+   },
+   {
+    "id": 100,
+    "piste": 5,
+    "boucle": 98,
+    "debut": 6144,
+    "duree": 1152,
+    "decalage": 0
+   }
+  ],
+  "accords": [
+   [
+    0,
+    "D^7#11",
+    ""
+   ],
+   [
+    768,
+    "F^7#11",
+    ""
+   ],
+   [
+    1536,
+    "Ab^7#11",
+    ""
+   ],
+   [
+    2304,
+    "E-9",
+    ""
+   ],
+   [
+    2688,
+    "A7sus",
+    ""
+   ],
+   [
+    3072,
+    "Bb^7#11",
+    ""
+   ],
+   [
+    3840,
+    "G-9",
+    ""
+   ],
+   [
+    4608,
+    "Eb^7#11",
+    ""
+   ],
+   [
+    5376,
+    "A7sus",
+    ""
+   ],
+   [
+    6144,
+    "D^7#11",
+    ""
+   ],
+   [
+    6912,
+    "F^7#11",
+    ""
+   ],
+   [
+    7680,
+    "Ab^7#11",
+    ""
+   ],
+   [
+    8448,
+    "E-9",
+    ""
+   ],
+   [
+    8832,
+    "A7sus",
+    ""
+   ],
+   [
+    9216,
+    "Bb^7#11",
+    ""
+   ],
+   [
+    9984,
+    "G-9",
+    ""
+   ],
+   [
+    10752,
+    "Eb^7#11",
+    ""
+   ],
+   [
+    11520,
+    "A7sus",
+    ""
+   ]
+  ],
+  "tempo": 60.0,
+  "zone": null
+ },
+ "mode": "boucles"
+}

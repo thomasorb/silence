@@ -41,6 +41,20 @@ La toute première ouverture compile les instruments, ce qui prend de 10 à 30
 secondes. Les suivantes sont presque immédiates. `silence projet.silence` ouvre un
 projet, et `silence --audio` ouvre seulement les réglages audio et MIDI.
 
+## Les exemples
+
+Trois morceaux planants s'ouvrent dans Fichier, Exemples :
+
+| Morceau | Durée | Caractère |
+|---|---|---|
+| Dérive orbitale | 2 min 08 | Accords lydiens qui montent par tierces mineures |
+| Les anneaux | 5 min | À trois temps, des perles de verre qui tournent par groupes de cinq |
+| Océan sous la glace | 5 min | Très lent : un sonar, un battement, un chœur, une lumière au milieu |
+
+Un exemple s'ouvre comme une copie : l'enregistrer demande un nouveau nom. Leurs
+instruments sont dans le menu Ajouter du rack : nappe, cloches, signal, souffle,
+perles et chœur.
+
 ## Jouer une grille
 
 La barre d'espace lance et arrête la lecture. Le bouton « Ajouter » sous la grille
@@ -225,6 +239,7 @@ Une ligne `Param` de plus donne un bouton de plus, sans écrire d'interface.
 | `silence/rack.py`, `silence/instrument.py` | Le rack et la classe de base |
 | `silence/editeur` | Micro-modules et traduction d'un schéma en classe Python |
 | `silence/instruments` | Instruments fournis, écrits par `python -m silence.editeur.usine` |
+| `silence/exemples` | Morceaux fournis, écrits par `python -m silence.exemples.ecrire` |
 | `silence/interface` | Fenêtres PyQt6 |
 
 La police des signes de musique est un sous-ensemble de Bravura (Steinberg), sous

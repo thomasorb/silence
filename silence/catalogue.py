@@ -12,7 +12,8 @@ from .instrument import Instrument
 from .rack import ErreurRack
 
 FOURNIS = {
-    "synthe": "synthe", "sampleur": "sampleur", "delay": "delay", "reverb": "reverb", "melangeur": "melangeur",
+    "synthe": "synthe", "sampleur": "sampleur", "nappe": "nappe", "cloches": "cloches", "signal": "signal", "souffle": "souffle",
+    "perles": "perles", "choeur": "choeur", "delay": "delay", "reverb": "reverb", "melangeur": "melangeur",
     "entree": "prises:EntreeCarte", "sortie": "prises:SortieCarte", "notes_cv": "prises:NotesVersCV",
 }
 PREFIXE = "perso:"
