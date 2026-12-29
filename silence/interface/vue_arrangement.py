@@ -1,11 +1,10 @@
 """L'arrangement : une ligne par piste, et des clips qu'on étire, raccourcit, copie et déplace."""
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QPainterPath, QPen
-from PyQt6.QtWidgets import QInputDialog, QMenu
 
-from ..pilote.composition import CLES, PAR_TEMPS, Clip
+from ..pilote.composition import PAR_TEMPS
 from . import theme
-from .vue_temps import VueTemps, ecrire
+from .vue_temps import AIDE_ACCORDS, VueTemps, ecrire
 
 _LIGNE, _ENTETE = 58, 15
 AIDE_VIDE = "Double-clic : nouvelle boucle. Glisser : choisir plusieurs clips. Ctrl+V : coller ici."
@@ -28,10 +27,8 @@ class VueArrangement(VueTemps):
     GAUCHE = 168
 
     piste_demandee = pyqtSignal(object)  # point de l'écran où ouvrir le menu d'ajout
-    ouvert = pyqtSignal()  # on veut éditer la boucle choisie
 
     def __init__(self, edition, parent=None):
-        self.curseur = 0  # où se colle le presse-papiers, sur la piste choisie
         self._geste = None
         super().__init__(edition, 0.25, parent)
         self.setMinimumHeight(self.HAUT + _LIGNE + 40)
@@ -42,7 +39,7 @@ class VueArrangement(VueTemps):
 
     def taille(self):
         m = self.morceau
-        return m.fin + 8 * m.mesure, (len(m.pistes) + 1) * _LIGNE
+        return m.fin_ecrite + 8 * m.mesure, (len(m.pistes) + 1) * _LIGNE
 
     def en_geste(self):
         return self._geste is not None or super().en_geste()
@@ -89,7 +86,12 @@ class VueArrangement(VueTemps):
         ecrire(q, ajout, "+  Ajouter une piste", taille=12, place=Qt.AlignmentFlag.AlignCenter)
         q.restore()
         self.regle(q, m.mesure)
+        self.bande_accords(q, m.armure)
         self._reperes(q)
+
+    def accords(self):
+        m = self.morceau
+        return m.harmonies(0, m.fin_ecrite)
 
     def _bouton_ajout(self):
         return QRectF(8, self._y(len(self.morceau.pistes)) + 8, self.GAUCHE - 16, 26)
@@ -97,15 +99,15 @@ class VueArrangement(VueTemps):
     def _reperes(self, q):
         c = self.edition.composition
         q.save()
-        q.setClipRect(QRectF(self.GAUCHE, 0, self.viewport().width(), self.HAUT))
+        q.setClipRect(QRectF(self.GAUCHE, 0, self.viewport().width(), self.REGLE))
         if c.zone:
             a, b = self.x(c.zone[0]), self.x(c.zone[1])
-            q.fillRect(QRectF(a, 0, b - a, self.HAUT), theme.couleur(theme.ACTIF, 60))
+            q.fillRect(QRectF(a, 0, b - a, self.REGLE), theme.couleur(theme.ACTIF, 60))
             q.fillRect(QRectF(a, 0, b - a, 4), theme.couleur(theme.ACTIF))
         x = self.x(c.depart)
-        fleche = QPainterPath(QPointF(x - 5, self.HAUT - 9))
-        fleche.lineTo(x + 5, self.HAUT - 9)
-        fleche.lineTo(x, self.HAUT)
+        fleche = QPainterPath(QPointF(x - 5, self.REGLE - 9))
+        fleche.lineTo(x + 5, self.REGLE - 9)
+        fleche.lineTo(x, self.REGLE)
         q.fillPath(fleche, theme.couleur(theme.TEXTE))
         q.restore()
 
@@ -158,6 +160,10 @@ class VueArrangement(VueTemps):
             if t > c.debut:
                 q.drawLine(QPointF(self.x(t), r.top()), QPointF(self.x(t), r.bottom()))
             t += b.duree
+        if choisi and m.accords and c.duree > b.duree and b.id == self.edition.boucle:  # le passage montré dans l'éditeur
+            a, z = max(self.edition.origine, c.debut), min(self.edition.origine + b.duree, c.fin)
+            if a < z:
+                q.fillRect(QRectF(self.x(a) + 1, r.bottom() - 4, (z - a) * self.zoom - 2, 3), theme.couleur(theme.ACCORD))
         if choisi:
             q.setBrush(Qt.BrushStyle.NoBrush)
             q.setPen(QPen(theme.couleur(theme.TEXTE), 1.5))
@@ -194,6 +200,8 @@ class VueArrangement(VueTemps):
         gauche = e.button() == Qt.MouseButton.LeftButton
         if self._geste or self._cadre is not None or e.button() not in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
             return
+        if self.clic_accord(e):
+            return
         if p.y() < self.HAUT:
             if gauche and p.x() >= self.GAUCHE:
                 self._geste = ("regle", self._caler(self.t(p.x())), ed.composition.zone)
@@ -214,16 +222,19 @@ class VueArrangement(VueTemps):
             if gauche:
                 self._cadre, self._avant = QRectF(self.contenu(p), self.contenu(p)), set(ed.clips)
             elif rang < len(m.pistes):
-                self._menu_vide(e.globalPosition().toPoint())
+                self.edition.actions.menu_vide(e.globalPosition().toPoint())
             return
         if ctrl:
             ed.choisir_clips(ed.clips - {clip.id} if clip.id in ed.clips else [*ed.clips, clip.id])
             return
-        ed.choisir_clips([*(ed.clips - {clip.id} if clip.id in ed.clips else ()), clip.id])
+        autres = ed.clips - {clip.id} if clip.id in ed.clips else ()
+        ed.choisir_boucle_a(clip.piste, max(clip.debut, min(clip.fin - 1, int(self.t(p.x())))))  # le passage cliqué
+        self.curseur = max(clip.debut, ed.origine)
+        ed.choisir_clips([*autres, clip.id])
         if gauche:
             self._geste = (ou, self.t(p.x()), clip, rang, maj, list(ed.clips))
         else:
-            self._menu_clip(clip, self._caler(self.t(p.x())), e.globalPosition().toPoint())
+            self.edition.actions.menu_clip(clip, self._caler(self.t(p.x())), e.globalPosition().toPoint())
 
     def mouseMoveEvent(self, e):
         p, m = e.position(), self.morceau
@@ -288,16 +299,18 @@ class VueArrangement(VueTemps):
         rang = self._rang(p.y())
         if e.button() != Qt.MouseButton.LeftButton:
             return
+        if self.REGLE <= p.y() < self.HAUT:
+            return
         if p.y() < self.HAUT:
             ed.composition.zone = None
             ed.change.emit()
         elif p.x() < self.GAUCHE:
             if rang < len(m.pistes) and not any(b.contains(p) for b in self._boutons(rang)):
-                self._renommer_piste(m.pistes[rang])
+                self.edition.actions.renommer_piste(m.pistes[rang])
             else:
                 self.mousePressEvent(e)
         elif self._sous(p)[0]:
-            self.ouvert.emit()
+            self.edition.ouvrir()
         elif rang < len(m.pistes):
             self._cadre = None
             self.nouvelle_boucle(m.pistes[rang].id, int(self.t(p.x()) // m.mesure) * m.mesure)
@@ -305,7 +318,7 @@ class VueArrangement(VueTemps):
     def _survoler(self, p):
         curseur, aide = Qt.CursorShape.ArrowCursor, ""
         if p.y() < self.HAUT:
-            aide = AIDE_REGLE if p.x() >= self.GAUCHE else ""
+            aide = "" if p.x() < self.GAUCHE else AIDE_REGLE if p.y() < self.REGLE else AIDE_ACCORDS
         elif p.x() < self.GAUCHE:
             aide = "M coupe la piste, S la fait jouer seule. Double-clic : renommer. Clic droit : canal, clé, ordre."
         else:
@@ -324,51 +337,23 @@ class VueArrangement(VueTemps):
 
     # Actions
 
+    @property
+    def curseur(self):
+        """Où se colle le presse-papiers, sur la piste choisie."""
+        return self.edition.place
+
+    @curseur.setter
+    def curseur(self, t):
+        self.edition.place = t
+
     def nouvelle_boucle(self, piste, debut):
-        m = self.morceau
-        suivant = min((c.debut for c in m.clips_de(piste) if c.debut > debut), default=None)
-        duree = m.mesure if suivant is None else min(m.mesure, suivant - debut)
-        m, clip = m.nouvelle_boucle(piste, debut, duree)
-        self.edition.composition.changer(m)
-        self.edition.choisir_clips([clip])
-        self.ouvert.emit()
+        self.edition.actions.nouvelle_boucle(piste, debut)
+        self.edition.ouvrir()
 
-    def _appliquer(self, resultat):
-        """Applique une action qui renvoie (morceau, clips à choisir)."""
-        morceau, clips = resultat
-        self.edition.composition.changer(morceau)
-        self.edition.choisir_clips(clips)
-
-    def dupliquer(self):
-        if self.edition.clips:
-            self._appliquer(self.morceau.dupliquer(self.edition.clips))
-            self._montrer(max(self.morceau.clip(c).fin for c in self.edition.clips))
-
-    def copier(self):
-        if self.edition.clips:
-            m, ids = self.morceau, self.edition.clips
-            self.edition.presse = ("clips", m.prendre(ids))
-            self.curseur = max(m.clip(c).fin for c in ids)  # Ctrl+V colle à la suite
-
-    def supprimer(self):
-        if self.edition.clips:
-            self.curseur = min(self.morceau.clip(c).debut for c in self.edition.clips)
-            haut = self._piste_du_haut()
-            self.edition.composition.changer(self.morceau.retirer(self.edition.clips))
-            self.edition.choisir_piste(haut)  # coller remet tout à sa place
-
-    def coller(self):
-        if self.edition.presse and self.edition.presse[0] == "clips" and self.morceau.pistes:
-            contenu = self.edition.presse[1]
-            self._appliquer(self.morceau.coller(contenu, self._piste_du_haut(), self.curseur))
-            self.curseur = max(self.morceau.clip(c).fin for c in self.edition.clips)
-            self._montrer(self.curseur)
-
-    def _piste_du_haut(self):
-        m, clips = self.morceau, self.edition.clips
-        if clips:
-            return m.pistes[min(m.rang(m.clip(c).piste) for c in clips)].id
-        return self.edition.piste
+    def montrer_place(self, t):
+        """Fait défiler jusqu'à cet instant s'il n'est pas à l'écran."""
+        if not self.GAUCHE <= self.x(t) <= self.viewport().width() - 40:
+            self.horizontalScrollBar().setValue(round(t * self.zoom - self.vue().width() * 0.3))
 
     def _montrer(self, t):
         if self.x(t) > self.viewport().width() - 10:
@@ -377,18 +362,11 @@ class VueArrangement(VueTemps):
     def keyPressEvent(self, e):
         K, ed = Qt.Key, self.edition
         ctrl = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
-        if ctrl and e.key() in (K.Key_C, K.Key_X):
-            self.copier()
-            if e.key() == K.Key_X:
-                self.supprimer()
-        elif ctrl and e.key() == K.Key_V:
-            self.coller()
-        elif ctrl and e.key() == K.Key_D:
-            self.dupliquer()
+        if ed.actions.touche(e):
+            if ctrl:
+                self._montrer(self.curseur)
         elif ctrl and e.key() == K.Key_A:
             ed.choisir_clips([c.id for c in self.morceau.clips])
-        elif e.key() in (K.Key_Delete, K.Key_Backspace):
-            self.supprimer()
         elif e.key() == K.Key_Escape:
             if self._geste and self._geste[0] != "regle":
                 self._geste = None
@@ -402,46 +380,7 @@ class VueArrangement(VueTemps):
         else:
             super().keyPressEvent(e)
 
-    # Menus
-
-    def _menu_vide(self, ou):
-        m, piste, debut = self.morceau, self.edition.piste, self.curseur
-        menu = QMenu(self)
-        menu.addAction("Nouvelle boucle ici", lambda: self.nouvelle_boucle(piste, debut))
-        placer = menu.addMenu("Placer une boucle")
-        placer.setEnabled(bool(m.boucles))
-        for b in m.boucles:
-            contenu = [(Clip(0, piste, b.id, 0, b.duree), 0, b)]
-            placer.addAction(b.nom, lambda c=contenu: self._appliquer(self.morceau.coller(c, piste, debut)))
-        coller = menu.addAction("Coller", self.coller)
-        coller.setEnabled(bool(self.edition.presse) and self.edition.presse[0] == "clips")
-        menu.exec(ou)
-
-    def _menu_clip(self, clip, t, ou):
-        m, c = self.morceau, self.edition.composition
-        b = m.boucle(clip.boucle)
-        menu = QMenu(self)
-        menu.addAction("Éditer la boucle", self.ouvert.emit)
-        menu.addAction("Renommer…", lambda: self._renommer_boucle(b))
-        menu.addSeparator()
-        menu.addAction("Dupliquer à la suite\tCtrl+D", self.dupliquer)
-        menu.addAction("Copier\tCtrl+C", self.copier)
-        a = menu.addAction("Rendre cette copie indépendante", lambda: self._appliquer((self.morceau.detacher(clip.id), [clip.id])))
-        a.setEnabled(sum(x.boucle == b.id for x in m.clips) > 1)
-        a = menu.addAction("Jouer la boucle une fois, en entier", lambda: c.changer(
-            self.morceau.etirer([clip.id], b.duree - clip.duree)))
-        a.setEnabled(clip.duree != b.duree and not clip.decalage)
-        a = menu.addAction("Couper ici", lambda: c.changer(self.morceau.couper(clip.id, t)))
-        a.setEnabled(clip.debut < t < clip.fin)
-        menu.addSeparator()
-        menu.addAction("Supprimer\tSuppr", self.supprimer)
-        menu.exec(ou)
-        self.edition.change.emit()
-
-    def _renommer_boucle(self, b):
-        nom, ok = QInputDialog.getText(self, "Renommer la boucle", "Nom", text=b.nom)
-        if ok and nom.strip():
-            self.edition.composition.changer(self.morceau.changer_boucle(b.id, nom=nom.strip()))
+    # Pistes
 
     def _clic_entete(self, p, rang, gauche, ou):
         m, c = self.morceau, self.edition.composition
@@ -457,30 +396,4 @@ class VueArrangement(VueTemps):
         elif gauche and seul.contains(p):
             c.changer(m.changer_piste(piste.id, seule=not piste.seule))
         elif not gauche:
-            self._menu_piste(piste, rang, ou)
-
-    def _menu_piste(self, piste, rang, ou):
-        changer = lambda **champs: self.edition.composition.changer(self.morceau.changer_piste(piste.id, **champs))  # noqa: E731
-        deplacer = lambda r: self.edition.composition.changer(self.morceau.deplacer_piste(piste.id, r))  # noqa: E731
-        menu = QMenu(self)
-        menu.addAction("Renommer…", lambda: self._renommer_piste(piste))
-        canaux, cles = menu.addMenu("Canal MIDI"), menu.addMenu("Écriture")
-        for i in range(1, 17):
-            a = canaux.addAction(f"Canal {i}", lambda c=i: changer(canal=c))
-            a.setCheckable(True)
-            a.setChecked(i == piste.canal)
-        for cle, nom in CLES.items():
-            a = cles.addAction(nom, lambda c=cle: changer(cle=c))
-            a.setCheckable(True)
-            a.setChecked(cle == piste.cle)
-        menu.addSeparator()
-        menu.addAction("Monter", lambda: deplacer(rang - 1)).setEnabled(rang > 0)
-        menu.addAction("Descendre", lambda: deplacer(rang + 1)).setEnabled(rang + 1 < len(self.morceau.pistes))
-        menu.addSeparator()
-        menu.addAction("Supprimer la piste", lambda: self.edition.composition.changer(self.morceau.retirer_piste(piste.id)))
-        menu.exec(ou)
-
-    def _renommer_piste(self, piste):
-        nom, ok = QInputDialog.getText(self, "Renommer la piste", "Nom", text=piste.nom)
-        if ok and nom.strip():
-            self.edition.composition.changer(self.morceau.changer_piste(piste.id, nom=nom.strip()))
+            self.edition.actions.menu_piste(piste, ou)

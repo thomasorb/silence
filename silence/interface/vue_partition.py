@@ -12,8 +12,11 @@ from PyQt6.QtWidgets import QScrollArea, QWidget
 from ..pilote.composition import PAR_TEMPS, NoteBoucle
 from ..pilote.gravure import FA_BAS, SOL_BAS, epeler, graver, hauteur_de, ligatures, son_de_batterie
 from . import theme
+from .actions import SaisieAccord
 from .edition import police_musique
-from .vue_temps import TETE, ecrire
+from .symboles import joli, nom_de_note, place_dans_l_accord
+from .vue_arrangement import en_mesures
+from .vue_temps import AIDE_ACCORDS, TETE, ecrire, ecrire_si_possible
 
 _CLES = {"sol": ("\uE050", 39), "fa": ("\uE062", 31), "batterie": ("\uE069", 41)}
 _TETES = {1: "\uE0A2", 2: "\uE0A3"}
@@ -22,17 +25,16 @@ _SILENCES = {0: "\uE4E3", 1: "\uE4E3", 2: "\uE4E4", 4: "\uE4E5", 8: "\uE4E6", 16
 _CROCHETS = {8: ("\uE240", "\uE241"), 16: ("\uE242", "\uE243"), 32: ("\uE244", "\uE245")}
 _ALTERATIONS = {-2: "\uE264", -1: "\uE260", 0: "\uE261", 1: "\uE262", 2: "\uE263"}
 _DIESES, _BEMOLS = (45, 42, 46, 43, 40, 44, 41), (41, 44, 40, 43, 39, 42, 38)
-_NOMS = ("do", "ré", "mi", "fa", "sol", "la", "si")
 _LETTRES = {Qt.Key.Key_C: 0, Qt.Key.Key_D: 1, Qt.Key.Key_E: 2, Qt.Key.Key_F: 3, Qt.Key.Key_G: 4, Qt.Key.Key_A: 5, Qt.Key.Key_B: 6}
 _PORTEE = "#70777d"
+_ACCORDS = 2.6  # hauteur de la ligne des accords, en interlignes
 # Largeur d'un temps, en interlignes, selon la figure la plus courte de la mesure.
 _LARGEURS = ((96, 4.2), (48, 5.4), (32, 7.2), (24, 8.4), (16, 11.0), (0, 15.0))
 AIDE = "Clic : écrire une note. Clic droit : effacer. ↑ ↓ : demi-ton. Lettres A à G : écrire au clavier, R : silence. Ctrl+glisser : choisir."
-
-
-def nom_de_note(hauteur, armure=0):
-    pas, alteration = epeler(hauteur, armure)
-    return _NOMS[pas % 7] + {-2: "𝄫", -1: "♭", 0: "", 1: "♯", 2: "𝄪"}[alteration] + str(pas // 7 - 2)
+AIDE_TRAIT = "Glisser : déplacer la boucle. Maj+glisser : copier. Tirer le bout : répéter ou raccourcir. Clic droit : autres actions."
+AIDE_BORD = "Tire vers la droite pour répéter la boucle, vers la gauche pour jouer moins de temps."
+AIDE_LIBRE = "Double-clic : nouvelle boucle. Clic droit : placer une boucle, coller."
+AIDE_NOM = "Clic : choisir la piste. Clic droit : couper le son, canal, clé, ordre."
 
 
 @dataclass
@@ -72,7 +74,8 @@ class VuePartition(QWidget):
         self.piste_montree = None  # None : toutes les pistes
         self.e = 8.0  # interligne, en pixels
         self.tete = None
-        self.curseur = None  # (piste, tic) : où s'écrit la prochaine lettre
+        self._curseur = None
+        self.saisie = SaisieAccord(edition, self, self._placer_saisie)
         self._derniere = None  # dernière hauteur écrite, pour rester dans le même octave
         self._tapees = []  # (instant, sources) des notes et des accords écrits au clavier
         self._tenues = set()  # touches enfoncées pendant l'écriture pas à pas : elles forment un accord
@@ -85,14 +88,30 @@ class VuePartition(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         edition.change.connect(self.actualiser)
 
+    @property
+    def curseur(self):
+        """(piste, tic) : où s'écrit la prochaine lettre. None tant qu'on n'a rien visé."""
+        return self._curseur
+
+    @curseur.setter
+    def curseur(self, place):
+        self._curseur = place
+        if place and not self.boucle_seule:
+            self.edition.place = place[1]
+
     # Ce qu'on montre
+
+    @property
+    def _piste(self):
+        """Où s'écrit ce qu'on joue au clavier."""
+        return self.edition.piste_boucle if self.boucle_seule else self.edition.piste
 
     @property
     def morceau(self):
         """Le morceau affiché : le vrai, ou la boucle ouverte toute seule."""
         ed = self.edition
         if self.boucle_seule:
-            return ed.morceau.extrait(ed.boucle, ed.piste) if ed.boucle else None
+            return ed.extrait()
         return ed.morceau
 
     def montrer_piste(self, piste):
@@ -113,7 +132,9 @@ class VuePartition(QWidget):
             self.curseur = None
         if self.boucle_seule and self.edition.boucle != self._boucle_vue:
             self._boucle_vue, self._tapees = self.edition.boucle, []
-            self.curseur = (self.edition.piste, 0) if self._curseur_visible else None
+            self.curseur = (self._piste, 0) if self._curseur_visible else None
+        if self.boucle_seule and self.curseur and self.curseur[0] != self._piste:
+            self.curseur = (self._piste, self.curseur[1]) if self._piste is not None else None
         if self.isVisible():
             self._composer()
             self.update()
@@ -141,7 +162,8 @@ class VuePartition(QWidget):
         e, mesure = self.e, m.mesure
         self.portees = self._faire_portees(m)
         # Une mesure ou deux de libre à la fin, pour continuer d'écrire.
-        nombre = -(-max((c.fin for c in m.clips), default=0) // mesure) + (1 if self.boucle_seule else 2)
+        dernier = max([c.fin for c in m.clips] + [a.debut + 1 for a in m.accords], default=0)
+        nombre = -(-dernier // mesure) + (1 if self.boucle_seule else 2)
         nombre = max(nombre, 1 if self.boucle_seule else 8)
         for i, p in enumerate(self.portees):
             notes = [(x.debut, x.fin, x.note.note, x) for c in m.clips if c.piste == p.piste.id for x in m.notes_du_clip(c)
@@ -176,6 +198,7 @@ class VuePartition(QWidget):
                 mesures.append((k, x, w * etirement))
                 x += w * etirement
             s.mesures, s.y = mesures, y
+            y += _ACCORDS * e
             for i, p in enumerate(self.portees):
                 dessus, dessous = self._debords(i, mesures)
                 premiere = i == 0 or self.portees[i - 1].piste is not p.piste
@@ -275,6 +298,7 @@ class VuePartition(QWidget):
     def _dessiner_systeme(self, q, s, m, premier):
         e = self.e
         debut, fin = 2.4 * e, s.mesures[-1][1] + s.mesures[-1][2]
+        self._dessiner_accords(q, s, m)
         for i, p in enumerate(self.portees):
             bas = s.lignes[i]
             q.setPen(QPen(theme.couleur(_PORTEE), max(1.0, e * 0.11)))
@@ -283,6 +307,8 @@ class VuePartition(QWidget):
             signe, pas = _CLES[p.cle]
             self._signe(q, debut + 0.5 * e, self._y(s, i, pas), signe)
             x = debut + 3.6 * e
+            if p.cle != "batterie" and self.edition.harmonie:
+                self._teinter(q, s, i, m)
             if p.cle != "batterie":
                 for pas in (_DIESES if m.armure > 0 else _BEMOLS)[:abs(m.armure)]:
                     self._signe(q, x, self._y(s, i, pas - (14 if p.cle == "fa" else 0)), _ALTERATIONS[1 if m.armure > 0 else -1])
@@ -305,6 +331,7 @@ class VuePartition(QWidget):
             q.setPen(QPen(theme.couleur(_PORTEE), max(1.0, e * 0.14)))
             for _, x, w in s.mesures:
                 q.drawLine(QPointF(x + w, bas - 4 * e), QPointF(x + w, max(bas, bas_barre)))
+            self._dessiner_reprises(q, s, i, m)
             for k, x, w in s.mesures:
                 self._dessiner_mesure(q, s, i, k, x, w, m)
         q.setPen(QPen(theme.couleur(_PORTEE), max(1.0, e * 0.14)))
@@ -316,9 +343,12 @@ class VuePartition(QWidget):
         y = s.dessus[i] - 0.4 * e
         k0, x0, _ = s.mesures[0]
         ecrire(q, QRectF(2.4 * e, y - 13, x0 - 2.4 * e, 14), p.piste.nom, theme.DOUX, 11, True)
+        q.fillRect(QRectF(x0, y + 1, s.mesures[-1][1] + s.mesures[-1][2] - x0, 1), theme.couleur(theme.TRAIT))
         for c in m.clips_de(p.piste.id):
             b = m.boucle(c.boucle)
             couleur = theme.CABLES[b.couleur % len(theme.CABLES)]
+            choisi = not self.boucle_seule and c.id in self.edition.clips
+            fois = f" ×{c.duree / b.duree:.3g}".replace(".", ",") if c.duree > b.duree else ""
             t = c.debut - c.decalage
             while t < c.fin:
                 a, z = max(t, c.debut), min(t + b.duree, c.fin)
@@ -326,13 +356,105 @@ class VuePartition(QWidget):
                     g, d = max(a, k * m.mesure), min(z, (k + 1) * m.mesure)
                     if g < d:
                         xg, xd = x + (g - k * m.mesure) / m.mesure * w, x + (d - k * m.mesure) / m.mesure * w
-                        q.fillRect(QRectF(xg + (2 if g == a else 0), y, xd - xg - (2 if d == z else 0), 3),
-                                   theme.couleur(couleur, 235 if a == c.debut else 110))
+                        trait = QRectF(xg + (2 if g == a else 0), y, xd - xg - (2 if d == z else 0), 3)
+                        if choisi:
+                            q.fillRect(QRectF(trait.left(), y - 14, trait.width(), 17), theme.couleur(couleur, 60))
+                        q.fillRect(trait.adjusted(0, -2 if choisi else 0, 0, 0), theme.couleur(couleur, 235 if a == c.debut or choisi else 110))
                         if g == a:
-                            nom = b.nom if a == c.debut else "répétition"
+                            nom = b.nom + fois if a == c.debut else "répétition"
                             if xd - xg > 46:
                                 ecrire(q, QRectF(xg + 3, y - 14, xd - xg - 5, 14), nom, couleur if a == c.debut else theme.DOUX, 10)
                 t += b.duree
+
+    def _abscisse(self, s, t, fin=False):
+        """Où tombe un instant sur le trait des boucles, ou None s'il est ailleurs. `fin` : le bord droit de ce qui finit là."""
+        k, reste = divmod(t - 1 if fin else t, self.morceau.mesure)
+        return next((x + (reste + fin) / self.morceau.mesure * w for rang, x, w in s.mesures if rang == k), None)
+
+    def _dessiner_reprises(self, q, s, i, m):
+        """Les barres de reprise autour d'une boucle qui se répète."""
+        e, haut, bas = self.e, s.lignes[i] - 4 * self.e, s.lignes[i]
+        for c in m.clips_de(self.portees[i].piste.id):
+            d = m.boucle(c.boucle).duree
+            if c.duree <= d or c.decalage:
+                continue
+            for x, sens in ((self._abscisse(s, c.debut), 1), (self._abscisse(s, c.debut + d, True), -1)):
+                if x is not None:
+                    q.setPen(Qt.PenStyle.NoPen)
+                    q.setBrush(theme.couleur(theme.TEXTE))
+                    q.drawRect(QRectF(x - (0 if sens > 0 else 0.4 * e), haut, 0.4 * e, bas - haut))
+                    q.drawRect(QRectF(x + sens * 0.7 * e, haut, 0.12 * e, bas - haut))
+                    for dy in (1.5, 2.5):
+                        q.drawEllipse(QPointF(x + sens * 1.25 * e, haut + dy * e), 0.22 * e, 0.22 * e)
+
+    # Accords
+
+    def _harmonies(self, s, m):
+        """(mesure, x, largeur, début, fin, accord) de chaque morceau d'accord à l'écran, en tics de la mesure."""
+        for k, x, w in s.mesures:
+            if self.boucle_seule and k * m.mesure >= m.fin:
+                return
+            for debut, fin, pose in m.harmonies(k * m.mesure, (k + 1) * m.mesure):
+                yield k, x, w, debut - k * m.mesure, fin - k * m.mesure, pose
+
+    def _x_accord(self, x, w, tic):
+        return self._x(x, w, tic) if tic else x + 0.6 * self.e
+
+    def _dessiner_accords(self, q, s, m):
+        e, haut = self.e, s.y
+        for k, x, w, debut, fin, pose in self._harmonies(s, m):
+            if pose.debut != k * m.mesure + debut:
+                continue
+            couleur, xa = pose.couleur(m.armure), self._x_accord(x, w, debut)
+            place = (self._x_accord(x, w, fin) if fin < m.mesure else x + w) - xa - 3
+            nom = joli(pose.texte)
+            ecrire(q, QRectF(xa, haut, place, _ACCORDS * e), nom, theme.ACCORD if couleur and not pose.tenu else theme.DOUX, round(1.9 * e), True)
+            suite = q.fontMetrics().horizontalAdvance(nom) + 7
+            if couleur and self.edition.harmonie:
+                ecrire_si_possible(q, QRectF(xa + suite, haut + 0.2 * e, place - suite, _ACCORDS * e), pose.gamme or couleur.nom, theme.DOUX, 10)
+
+    def _teinter(self, q, s, i, m):
+        """Un voile sur les lignes et les interlignes des notes de l'accord, tant qu'il dure."""
+        e, bas = self.e, self.portees[i].bas
+        for _, x, w, debut, fin, pose in self._harmonies(s, m):
+            couleur = pose.couleur(m.armure)
+            a, b = self._x_accord(x, w, debut), self._x_accord(x, w, fin) if fin < m.mesure else x + w
+            pas = {epeler(60 + n, m.armure)[0] % 7 for n in couleur.accord} if couleur else ()
+            for p in range(bas - 2, bas + 11):
+                if p % 7 in pas:
+                    q.fillRect(QRectF(a, self._y(s, i, p) - 0.25 * e, b - a - 0.3 * e, 0.5 * e), theme.couleur(theme.ACCORD, 26))
+
+    def _placer_saisie(self, t):
+        t -= self.edition.origine if self.boucle_seule else 0
+        if self.morceau is None or t < 0 or self.boucle_seule and t >= self.morceau.fin:
+            return None
+        k, reste = divmod(t, self.morceau.mesure)
+        s, x = next(((s, self._x_accord(x, w, reste)) for s in self.systemes for rang, x, w in s.mesures if rang == k), (None, 0))
+        if s is None:
+            return None
+        self._montrer(s)
+        return QRectF(min(x - 5, self.width() - 160), s.y - 2, 150, _ACCORDS * self.e + 2)
+
+    def _clic_accord(self, e):
+        """Un clic au-dessus d'un système écrit ou change un accord. Renvoie False s'il est ailleurs."""
+        p, m = e.position(), self.morceau
+        s = next((s for s in self.systemes if s.y <= p.y() < s.y + _ACCORDS * self.e), None)
+        if s is None:
+            return False
+        origine = self.edition.origine if self.boucle_seule else 0
+        for k, x, w in s.mesures:
+            if x <= p.x() < x + w:
+                t = self.edition.place_d_accord(origine + k * m.mesure + max(0, min(m.mesure - 1, self._tic(p.x(), x, w))))
+                for k2, _, _, debut, _, pose in self._harmonies(s, m):  # sur le nom d'un accord, c'est lui qu'on change
+                    xa = self._x_accord(x, w, debut)
+                    if k2 == k and pose.debut == k * m.mesure + debut and not pose.tenu and xa <= p.x() <= xa + 1.2 * self.e * len(pose.texte) + 6:
+                        t = origine + pose.debut
+                t = max(t, origine, 0)
+                if e.button() == Qt.MouseButton.LeftButton:
+                    self.saisie.ouvrir(t)
+                elif e.button() == Qt.MouseButton.RightButton:
+                    self.edition.actions.menu_accord(t, lambda: self.saisie.ouvrir(t), e.globalPosition().toPoint())
+        return True
 
     def _encre(self, tete):
         ev = tete.source
@@ -356,7 +478,7 @@ class VuePartition(QWidget):
                 continue
             groupe = [figures[j] for j in groupes.get(r, [r])]
             montante = self._montante(groupe, i)
-            self._dessiner_accord(q, s, i, f, xf, x + w, montante, r in groupes, figures[r + 1:r + 2], x, w)
+            self._dessiner_accord(q, s, i, k, f, xf, x + w, montante, r in groupes, figures[r + 1:r + 2], x, w)
         for rangs in {id(g): g for g in groupes.values()}.values():
             self._dessiner_ligature(q, s, i, [figures[r] for r in rangs], x, w)
         self._dessiner_triolets(q, s, i, figures, x, w)
@@ -367,7 +489,7 @@ class VuePartition(QWidget):
             q.setBrush(theme.couleur(theme.TEXTE))
             q.drawEllipse(QPointF(x, y), 0.2 * self.e, 0.2 * self.e)
 
-    def _dessiner_accord(self, q, s, i, f, xf, x_barre, montante, reliee, suivante, x, w):
+    def _dessiner_accord(self, q, s, i, k, f, xf, x_barre, montante, reliee, suivante, x, w):
         e, bas = self.e, self.portees[i].bas
         cotes = self._cotes(f, i, montante)
         for rang, (t, cote) in enumerate(cotes):
@@ -376,6 +498,8 @@ class VuePartition(QWidget):
             for pas in [*range(bas - 2, t.pas - 1, -2), *range(bas + 10, t.pas + 1, 2)]:
                 q.drawLine(QPointF(xt - 0.4 * e, self._y(s, i, pas)), QPointF(xt + 1.6 * e, self._y(s, i, pas)))
             signe = _FORMES.get(t.forme) or _TETES.get(f.valeur, "\uE0A4")
+            if self.portees[i].cle != "batterie":
+                self._halo(q, xt + 0.59 * e, y, self.edition.couleur_a(self.morceau, k * self.morceau.mesure + f.debut), t.source.note.note)
             self._signe(q, xt, y, signe, encre)
             if t.signe:
                 recul = 1.25 + (0.95 if rang % 2 and len(cotes) > 1 else 0) + (1.12 if any(c < 0 for _, c in cotes) else 0)
@@ -402,6 +526,18 @@ class VuePartition(QWidget):
             q.drawLine(QPointF(xh, depart), QPointF(xh, bout))
             if f.valeur in _CROCHETS:
                 self._signe(q, xh - 0.05 * e, bout, _CROCHETS[f.valeur][0 if montante else 1], encre)
+
+    def _halo(self, q, x, y, couleur, note):
+        """Une note de l'accord brille. Les autres notes de la gamme sont cernées, une note étrangère reste nue."""
+        role, e = couleur.role(note) if couleur else 0, self.e
+        if role == 2:
+            q.setPen(Qt.PenStyle.NoPen)
+            q.setBrush(theme.couleur(theme.ACCORD, 120))
+            q.drawEllipse(QPointF(x, y), 1.05 * e, 0.85 * e)
+        elif role == 1:
+            q.setPen(QPen(theme.couleur(theme.GAMME), max(1.0, 0.16 * e)))
+            q.setBrush(Qt.BrushStyle.NoBrush)
+            q.drawEllipse(QPointF(x, y), 0.98 * e, 0.8 * e)
 
     def _liaison(self, q, a, b, y, sens, encre):
         if b <= a:
@@ -520,9 +656,121 @@ class VuePartition(QWidget):
     def _tache(self, p):
         return next((t for t in reversed(self.tetes) if t.rect.contains(p)), None)
 
+    def _systeme(self, p):
+        return next((s for s in self.systemes if s.y <= p.y() < s.y + s.hauteur), None)
+
+    def _tic(self, px, x, w):
+        """L'inverse de `_x` : le tic, dans la mesure qui commence en x, de la note qui s'écrirait là."""
+        return (px - 0.59 * self.e - self._x(x, w, 0)) / (w - 3.8 * self.e) * self.morceau.mesure
+
+    # Le trait de couleur des boucles, au-dessus de chaque piste
+
+    def _temps_du_trait(self, p):
+        """L'instant du morceau sous la souris, le long du trait."""
+        s = self._systeme(p) or (self.systemes[-1] if p.y() > 0 else self.systemes[0])
+        k, x, w = min(s.mesures, key=lambda me: max(me[1] - p.x(), p.x() - me[1] - me[2]))
+        return max(0.0, (k + max(0.0, min(1.0, (p.x() - x) / w))) * self.morceau.mesure)
+
+    def _sur_trait(self, p):
+        """(rang de portée, clip ou None, "corps" | "gauche" | "droite" | "nom" | "") au-dessus d'une portée, ou None."""
+        s = self._systeme(p)
+        if s is None or self.boucle_seule:
+            return None
+        for i, portee in enumerate(self.portees):
+            y = s.dessus[i] - 0.4 * self.e
+            if y - 15 <= p.y() <= y + 6 and (i == 0 or self.portees[i - 1].piste is not portee.piste):
+                break
+        else:
+            return None
+        if p.x() < s.mesures[0][1] - 4:
+            return i, None, "nom"
+        for c in self.morceau.clips_de(portee.piste.id):
+            a, b = self._abscisse(s, c.debut), self._abscisse(s, c.fin, True)
+            if b is not None and b - 9 <= p.x() <= b + 4:
+                return i, c, "droite"
+            if a is not None and a - 1 <= p.x() <= a + 6:
+                return i, c, "gauche"
+        return i, self.morceau.clip_a(portee.piste.id, self._temps_du_trait(p)), "corps"
+
+    def _clic_trait(self, e, ou):
+        """Choisit, puis déplace, copie, étire ou raccourcit une boucle. Mêmes gestes que dans l'arrangement."""
+        i, clip, genre = ou
+        p, ed, piste, t = e.position(), self.edition, self.portees[i].piste, self._temps_du_trait(e.position())
+        gauche, droit = e.button() == Qt.MouseButton.LeftButton, e.button() == Qt.MouseButton.RightButton
+        globale = e.globalPosition().toPoint()
+        if genre == "nom":
+            ed.choisir_piste(piste.id)
+            if droit:
+                ed.actions.menu_piste(piste, globale)
+            return
+        temps = int(t // PAR_TEMPS) * PAR_TEMPS
+        if clip is None:
+            ed.piste = piste.id
+            self.curseur = (piste.id, temps // self.morceau.mesure * self.morceau.mesure)
+            ed.choisir_clips(())
+            if droit:
+                ed.actions.menu_vide(globale)
+            return
+        ctrl, maj = (bool(e.modifiers() & x) for x in (Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.ShiftModifier))
+        autres = set(ed.clips) if ctrl or clip.id in ed.clips else set()
+        if ctrl and clip.id in autres:
+            ed.choisir_clips(autres - {clip.id})
+            return
+        ed.notes = set()
+        ed.choisir_boucle_a(piste.id, max(clip.debut, min(clip.fin - 1, int(t))))
+        self.curseur = (piste.id, clip.debut)
+        ed.choisir_clips([*(autres - {clip.id}), clip.id])
+        if gauche and not ctrl:
+            self._geste = ("trait", genre, clip, t, maj, list(ed.clips), p)
+        elif droit:
+            ed.actions.menu_clip(clip, round(t / PAR_TEMPS) * PAR_TEMPS, globale)
+
+    def _tirer_trait(self, p):
+        _, genre, clip, t0, copie, ids, depart = self._geste
+        ed, c = self.edition, self.edition.composition
+        base, t = c.garde, self._temps_du_trait(p)
+        caler = lambda x: round(x / PAR_TEMPS) * PAR_TEMPS  # noqa: E731
+        if genre == "corps":
+            s = self._systeme(p)
+            i = min(range(len(self.portees)), key=lambda i: abs(p.y() - (s.lignes[i] - 2 * self.e))) if s else None
+            loin = (p - depart).manhattanLength() > 5
+            delta = caler(t - t0) if loin else 0
+            rangs = base.rang(self.portees[i].piste.id) - base.rang(clip.piste) if loin and s and self._sur_trait(p) else 0
+            if copie and (delta or rangs):
+                morceau, copies = base.copier_vers(ids, delta, rangs)
+                c.essayer(morceau)
+                ed.choisir_clips(copies)
+            else:
+                c.essayer(base.deplacer(ids, delta, rangs) if delta or rangs else base)
+                ed.choisir_clips(ids)
+            return
+        if genre == "droite":
+            c.essayer(base.etirer(ids, caler(t) - clip.fin))
+        else:
+            c.essayer(base.rogner(ids, caler(t) - clip.debut))
+        neuf = ed.morceau.clip(clip.id)
+        b = ed.morceau.boucle(neuf.boucle)
+        fois = f"{neuf.duree / b.duree:.3g}".replace(".", ",")
+        ed.aide.emit(f"« {b.nom} » joue {en_mesures(neuf.duree, ed.morceau.mesure)}, soit {fois} fois la boucle.")
+
+    def passage(self):
+        """(début, fin) des notes choisies, à leur première apparition, sinon des clips choisis ou de la mesure du repère."""
+        ed, m = self.edition, self.edition.morceau
+        premieres = {}
+        for t in self.tetes:
+            if t.source in ed.notes:
+                premieres[t.source] = min(t.instant, premieres.get(t.source, t.instant))
+        if premieres:
+            return min(premieres.values()), max(t + 1 for t in premieres.values())
+        if ed.clips:
+            return min(m.clip(c).debut for c in ed.clips), max(m.clip(c).fin for c in ed.clips)
+        return ed.place, ed.place + 1
+
+    # Notes
+
     def _viser(self, p):
         """La place d'une note sous la souris : (système, portée, mesure, x, largeur, tic, pas), ou None."""
-        s = next((s for s in self.systemes if s.y <= p.y() < s.y + s.hauteur), None)
+        s = self._systeme(p)
         if s is None:
             return None
         i = min(range(len(self.portees)), key=lambda i: abs(p.y() - (s.lignes[i] - 2 * self.e)))
@@ -531,7 +779,7 @@ class VuePartition(QWidget):
             return None
         k, x, w = trouve
         mesure, pas_t = self.morceau.mesure, self.edition.valeur.pas
-        brut = (p.x() - 0.59 * self.e - self._x(x, w, 0)) / (w - 3.8 * self.e) * mesure
+        brut = self._tic(p.x(), x, w)
         tic = max(0, min((mesure - 1) // pas_t, round(brut / pas_t))) * pas_t
         bas = self.portees[i].bas
         pas = max(bas - 14, min(bas + 22, bas + round((s.lignes[i] - p.y()) / (self.e / 2))))
@@ -557,8 +805,13 @@ class VuePartition(QWidget):
 
     def mousePressEvent(self, e):
         p, ed = e.position(), self.edition
-        if self._geste or self._cadre is not None or not self.systemes:
+        if self._geste or self._cadre is not None or not self.systemes or self._clic_accord(e):
             return
+        ou = self._sur_trait(p)
+        if ou:
+            self._clic_trait(e, ou)
+            return
+        self._quitter_clips()
         ctrl = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
         tache, vise = self._tache(p), self._viser(p)
         self._tapees = []
@@ -615,18 +868,26 @@ class VuePartition(QWidget):
             r = self._cadre.normalized()
             ed.choisir_notes(self._avant | {t.source for t in self.tetes if t.rect.intersects(r)})
             return
-        vise = self._viser(p) if self.systemes else None
+        if self._geste and self._geste[0] == "trait":
+            self._tirer_trait(p)
+            return
+        ailleurs = self._geste is None and self.systemes and self._survoler_marges(p)
+        vise = self._viser(p) if self.systemes and not ailleurs else None
         if self._geste is None:
             survol = None if self._tache(p) else vise
             if survol != self._survol:
                 self._survol = survol
                 self.update()
-            ed.aide.emit(AIDE)
+            if ailleurs:
+                ed.aide.emit(ailleurs)
+            else:
+                self.setCursor(Qt.CursorShape.ArrowCursor)
+                ed.aide.emit(self._dire_note(p, vise))
             return
         if vise is None:
             return
         if self._geste[0] == "neuve":
-            if self.portees[vise[1]] is self.portees[self._geste[1][1]] or self.portees[vise[1]].piste is self.portees[self._geste[1][1]].piste:
+            if self.portees[vise[1]].piste.id == self._geste[2][0]:
                 self._poser(vise)
             return
         _, depart, tache, notes, entendue = self._geste
@@ -649,6 +910,25 @@ class VuePartition(QWidget):
             if not ed.est_batterie(ed.piste):
                 ed.ecouter(ed.piste, note + dn)
 
+    def _survoler_marges(self, p):
+        """L'aide des accords et du trait des boucles, ou None si la souris est sur les portées."""
+        s, ou = self._systeme(p), self._sur_trait(p)
+        self.setCursor(Qt.CursorShape.SizeHorCursor if ou and ou[2] in ("gauche", "droite") else Qt.CursorShape.ArrowCursor)
+        if s and p.y() < s.y + _ACCORDS * self.e:
+            return AIDE_ACCORDS
+        if ou:
+            return AIDE_NOM if ou[2] == "nom" else AIDE_LIBRE if ou[1] is None else AIDE_BORD if ou[2] == "droite" else AIDE_TRAIT
+        return None
+
+    def _dire_note(self, p, vise):
+        """Ce que la note sous la souris est dans l'accord du moment, puis les gestes possibles."""
+        m, tache = self.morceau, self._tache(p)
+        if not (vise and m and m.accords) or self.portees[vise[1]].cle == "batterie":
+            return AIDE
+        t = tache.instant if tache else vise[2] * m.mesure + vise[5]
+        hauteur = tache.source[1].note if tache else self._hauteur(vise[1], vise[6])
+        return f"{place_dans_l_accord(hauteur, m.accord_a(t), m.armure)}. {AIDE}"
+
     def mouseReleaseEvent(self, e):
         geste, self._geste = self._geste, None
         if self._cadre is not None:
@@ -659,6 +939,14 @@ class VuePartition(QWidget):
         self.update()
 
     def mouseDoubleClickEvent(self, e):
+        ou = self._sur_trait(e.position()) if self.systemes else None
+        if ou and ou[2] != "nom" and e.button() == Qt.MouseButton.LeftButton:
+            if ou[1]:
+                self.edition.ouvrir()
+            else:
+                t = int(self._temps_du_trait(e.position()) // self.morceau.mesure) * self.morceau.mesure
+                self.edition.actions.nouvelle_boucle(self.portees[ou[0]].piste.id, t)
+            return
         self.mousePressEvent(e)
 
     def leaveEvent(self, e):
@@ -680,6 +968,7 @@ class VuePartition(QWidget):
     def _taper(self, lettre):
         """Écrit la note de cette lettre la plus proche de la précédente, puis avance."""
         ed, armure = self.edition, self.morceau.armure
+        self._quitter_clips()
         piste, t = self.curseur
         if ed.est_batterie(piste):
             return
@@ -698,8 +987,8 @@ class VuePartition(QWidget):
     def montrer_curseur(self, visible):
         """Garde à l'écran le repère où s'écrit la prochaine note, et en pose un s'il n'y en a pas."""
         self._curseur_visible, self._tenues = visible, set()
-        if visible and not self.curseur and self.edition.piste is not None:
-            self.curseur = (self.edition.piste, 0)
+        if visible and not self.curseur and self._piste is not None:
+            self.curseur = (self._piste, 0)
         self.update()
 
     def entrer(self, note, level):
@@ -714,10 +1003,11 @@ class VuePartition(QWidget):
                 if not self._tenues and self.curseur:
                     self._avancer(ed.valeur.duree)
             return
-        if self._geste or ed.composition.en_geste or not self.systemes or ed.piste is None:
+        if self._geste or ed.composition.en_geste or not self.systemes or self._piste is None:
             return
-        if not self.curseur or self.curseur[0] != ed.piste:
-            self.curseur = (ed.piste, self.curseur[1] if self.curseur else 0)
+        self._quitter_clips()
+        if not self.curseur or self.curseur[0] != self._piste:
+            self.curseur = (self._piste, self.curseur[1] if self.curseur else 0)
         piste, t = self.curseur
         suite = bool(self._tenues) and ed.composition.garde is self._accord
         m, source = self._ecrire(ed.morceau, piste, t, note, level=level)
@@ -730,6 +1020,11 @@ class VuePartition(QWidget):
         self._tapees.append((t, sources))
         ed.choisir_notes(sources, True)
         self._derniere = note
+
+    def _quitter_clips(self):
+        """On écrit des notes : Suppr ne doit plus toucher aux boucles choisies."""
+        if not self.boucle_seule:
+            self.edition.clips = set()
 
     def _avancer(self, dt):
         self.curseur = (self.curseur[0], max(0, self.curseur[1] + dt))
@@ -764,6 +1059,24 @@ class VuePartition(QWidget):
             self.curseur = (piste, -(-fin // PAR_TEMPS) * PAR_TEMPS)
             self.update()
 
+    def _touche_de_clip(self, e):
+        """Les raccourcis de l'arrangement, quand une boucle est choisie ou dans le presse-papiers."""
+        colle = e.key() == Qt.Key.Key_V and self.edition.presse and self.edition.presse[0] == "clips"
+        return bool(self.edition.clips or colle) and self.edition.actions.touche(e)
+
+    def _suivre_place(self):
+        """Pose le repère là où une action sur les clips nous a menés."""
+        if self.edition.piste is not None:
+            self.viser(self.edition.piste, self.edition.place)
+
+    def viser(self, piste, t):
+        """Pose le repère à cet endroit du morceau, et le montre."""
+        self.curseur, self._tapees = (piste, t), []
+        place = self._ou_est(t) if self.systemes else None
+        if place:
+            self._montrer(place[0])
+        self.update()
+
     def keyPressEvent(self, e):
         K, ed = Qt.Key, self.edition
         ctrl = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
@@ -772,6 +1085,10 @@ class VuePartition(QWidget):
         elif e.key() == K.Key_Escape and self._geste:
             self._geste = None
             ed.composition.abandonner()
+        elif e.key() == K.Key_Escape and ed.clips and not self.boucle_seule:
+            ed.choisir_clips(())
+        elif not self.boucle_seule and not ed.notes and self._touche_de_clip(e):
+            self._suivre_place()
         elif ctrl and e.key() in (K.Key_C, K.Key_X):
             if self.copier() and e.key() == K.Key_X:
                 ed.supprimer_notes()

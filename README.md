@@ -109,6 +109,36 @@ La clé de chaque piste se choisit dans l'arrangement : clic droit sur son nom,
 Écriture. Une portée porte une seule voix : quand deux notes se chevauchent, la
 plus longue s'écrit en notes liées.
 
+Les boucles se manient aussi sur la partition, avec les mêmes gestes que dans
+l'arrangement : leur trait de couleur, au-dessus de chaque piste, se glisse, se
+copie avec Maj, et son bout droit se tire pour répéter la boucle. Une boucle
+répétée est écrite entre deux barres de reprise. « Faire une boucle » (Ctrl+B) en
+crée une avec les mesures des notes choisies, sans rien changer à ce qui s'entend.
+En passant d'un mode à l'autre, on reste au même endroit, sur la même boucle.
+
+### Les accords
+
+Clique dans la ligne des accords, au-dessus de la musique, dans n'importe quelle
+vue. Un accord dure jusqu'au suivant.
+
+| Saisie | Effet |
+|---|---|
+| `D-7`, `Dm7`, `C^7`, `Bh7`, `G7b9`, `F/A` | Un accord, écrit comme dans une grille |
+| `D-7 G7` | Deux accords qui se partagent la mesure |
+| `D-7 \| G7 \| C^7 \| %` | Une suite, mesure par mesure |
+| `NC` | Plus d'accord |
+| Entrée, Tab | Valide, et passe à la mesure suivante |
+
+Les notes de l'accord sont en vert et les autres notes de sa gamme en bleu, dans le
+piano roll, autour des notes de la partition et sur le clavier à l'écran. La ligne
+du bas donne le rôle de la note sous la souris. Le bouton Gammes montre ou cache
+ces couleurs. La gamme est celle de l'armure quand l'accord en fait partie, sinon
+celle qui va d'habitude avec l'accord. Un clic droit sur l'accord en choisit une
+autre, ou reprend tous les accords de la grille du pilote.
+
+Une boucle répétée passe parfois sous plusieurs accords : clique sur le passage
+voulu dans l'arrangement, l'éditeur montre les siens.
+
 ### Enregistrer au clavier
 
 En mode Boucles ou Partition, le clavier MIDI et le clavier à l'écran jouent la

@@ -116,6 +116,8 @@ class Fenetre(QMainWindow):
         self.composeur.edition.jouer = self._faire_entendre
         self.composeur.edition.aller = self._aller
         self.composeur.edition.change.connect(self._suivre_piste)
+        self.composeur.edition.grille = lambda: self.pilote.grille
+        self.composeur.demander_mode = self.changer_mode
         self.composeur.edition.contenu.connect(lambda: self._marquer(True))
         self.composeur.rack_change = self._rack_change
         self.composeur.erreur = self._alerter
@@ -158,6 +160,7 @@ class Fenetre(QMainWindow):
         edition.addAction("Rétablir", "Ctrl+Shift+Z", self._refaire)
         edition.addSeparator()
         edition.addAction("Enregistrer ce que je joue", "Ctrl+E", self.basculer_prise)
+        edition.addAction("Faire une boucle de ce passage", "Ctrl+B", self._faire_boucle)
         affichage = self.menuBar().addMenu("Affichage")
         for i, (mode, nom) in enumerate(MODES.items(), 1):
             affichage.addAction(nom, f"Ctrl+{i}", lambda m=mode: self.changer_mode(m))
@@ -321,7 +324,8 @@ class Fenetre(QMainWindow):
         self.canal.setMaximumWidth(210)
         self.canal.setToolTip("Canal joué par le clavier à l'écran")
         self.canal.addItems([f"Canal {i}" for i in range(1, 17)])
-        clavier = Clavier()
+        clavier = self.clavier = Clavier()
+        self.composeur.montrer_couleur = clavier.montrer_couleur
         clavier.joue.connect(lambda n, level: self._jouer(1, n, level))
         clavier.relache.connect(lambda n: self._jouer(0, n, 0.0))
         self.ajouter = QToolButton()
@@ -494,6 +498,8 @@ class Fenetre(QMainWindow):
             else:
                 self.canal.setCurrentIndex(self._canal_grille)
             self.canal.setEnabled(not compose)
+            self.clavier.montrer_couleur(None)
+            self.composeur._couleur = None
             self.canal.setToolTip("Canal de la piste choisie" if compose else "Canal joué par le clavier à l'écran")
             self._suivre_piste()
         self.panneaux.setCurrentIndex(int(compose))
@@ -521,6 +527,10 @@ class Fenetre(QMainWindow):
     def _refaire(self):
         if self.mode != "grille":
             self.pilote.composition.refaire()
+
+    def _faire_boucle(self):
+        if self.mode != "grille":
+            self.composeur.faire_boucle()
 
     def _rack_change(self):
         self.vue.reconstruire()

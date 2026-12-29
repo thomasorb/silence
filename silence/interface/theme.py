@@ -3,6 +3,7 @@ from PyQt6.QtGui import QColor, QPalette
 
 FOND, PANNEAU, PLAQUE, CREUX = "#191b1d", "#222528", "#2b2f33", "#141618"
 TRAIT, TEXTE, DOUX, ACTIF, ALERTE = "#3b4046", "#e6e3dc", "#9aa0a6", "#e8a33d", "#e0604c"
+ACCORD, GAMME = "#6fd08c", "#6d93c4"  # notes de l'accord, et autres notes de la gamme
 FAMILLES = {"Instruments": "#4fb8a4", "Effets": "#9b8ae0", "Prises": "#7f93a8"}
 AUDIO, CV = "#e8e2d0", "#e8a33d"
 # Une couleur par appareil d'origine, pour suivre un câble des yeux.

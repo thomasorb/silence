@@ -6,7 +6,8 @@ from PyQt6.QtGui import QPen
 
 from ..pilote.composition import PAR_TEMPS, NoteBoucle
 from . import theme
-from .vue_temps import VueTemps, ecrire
+from .symboles import place_dans_l_accord
+from .vue_temps import AIDE_ACCORDS, VueTemps, ecrire
 
 _NOIRES = {1, 3, 6, 8, 10}
 AIDE_VIDE = "Clic : ajouter une note, et glisser pour l'allonger. Ctrl+glisser : choisir plusieurs notes. Ctrl+molette : zoom."
@@ -35,7 +36,7 @@ class VueRouleau(VueTemps):
 
     @property
     def batterie(self):
-        return self.edition.est_batterie(self.edition.piste)
+        return self.edition.est_batterie(self.edition.piste_boucle)
 
     @property
     def h(self):
@@ -45,7 +46,7 @@ class VueRouleau(VueTemps):
         """Notes des lignes, de haut en bas."""
         if not self.batterie:
             return range(127, -1, -1)
-        sons = list(self.edition.sons(self.edition.piste))
+        sons = list(self.edition.sons(self.edition.piste_boucle))
         autres = sorted({n.note for n in self.boucle.notes} - set(sons)) if self.boucle else []
         return [*reversed(autres), *reversed(sons)]
 
@@ -79,7 +80,7 @@ class VueRouleau(VueTemps):
         self._regler_ascenseurs()
         self.horizontalScrollBar().setValue(0)
         hauteurs = [n.note for n in b.notes]
-        p = self.edition.morceau.piste(self.edition.piste)
+        p = self.edition.morceau.piste(self.edition.piste_boucle)
         milieu = (min(hauteurs) + max(hauteurs)) / 2 if hauteurs else 43 if p.cle == "fa" else 64
         self.verticalScrollBar().setValue(0 if self.batterie else round((127 - milieu + 0.5) * self.h - r.height() / 2))
         super().actualiser()
@@ -121,6 +122,8 @@ class VueRouleau(VueTemps):
             if not bat and note % 12 in (0, 5):
                 q.setPen(QPen(theme.couleur("#33383d" if note % 12 == 0 else "#292d31"), 1))
                 q.drawLine(QPointF(v.left(), y + self.h), QPointF(v.right(), y + self.h))
+        if not bat and self.edition.harmonie:
+            self._gammes(q, visibles, m.armure)
         self.grille(q, v, m.mesure, self.edition.valeur.pas)
         choisies = {n for ident, n in self.edition.notes if ident == b.id}
         for n in b.notes:
@@ -137,13 +140,33 @@ class VueRouleau(VueTemps):
         q.restore()
         self._niveaux(q, b, choisies, couleur)
         self.regle(q, m.mesure)
+        self.bande_accords(q, m.armure, f"Accords, mesure {self.edition.origine // m.mesure + 1}")
         x = self.x(b.duree)
         if x >= self.GAUCHE:
-            q.fillRect(QRectF(x - 5, 0, 10, self.HAUT - 2), theme.couleur(theme.ACTIF))
+            q.fillRect(QRectF(x - 5, 0, 10, self.REGLE - 2), theme.couleur(theme.ACTIF))
             q.setPen(QPen(theme.couleur("#1b1406"), 1))
             for d in (-1.5, 1.5):
-                q.drawLine(QPointF(x + d, 6), QPointF(x + d, self.HAUT - 8))
-        ecrire(q, QRectF(8, 0, self.GAUCHE - 12, self.HAUT), "Sons" if bat else "Notes", theme.DOUX, 11)
+                q.drawLine(QPointF(x + d, 6), QPointF(x + d, self.REGLE - 8))
+        ecrire(q, QRectF(12, 0, self.GAUCHE - 16, self.REGLE), "Sons" if bat else "Notes", theme.DOUX, 11)
+
+    def origine(self):
+        return self.edition.origine if self.boucle else None
+
+    def accords(self):
+        return self.edition.extrait().harmonies(0, self.boucle.duree) if self.boucle else []
+
+    def _placer_saisie(self, t):
+        return super()._placer_saisie(t) if self.boucle and 0 <= t - self.edition.origine < self.boucle.duree else None
+
+    def _gammes(self, q, visibles, armure):
+        """Teinte les lignes des notes de la gamme, et davantage celles de l'accord, tant qu'il dure."""
+        teintes = {2: theme.couleur(theme.ACCORD, 70), 1: theme.couleur(theme.GAMME, 38)}
+        for debut, fin, pose in self.accords():
+            couleur, x = pose.couleur(armure), self.x(debut)
+            for i, note in visibles if couleur else ():
+                role = couleur.role(note)
+                if role:
+                    q.fillRect(QRectF(x + 1, self.HAUT + i * self.h - self.dy + 0.5, (fin - debut) * self.zoom - 1, self.h - 1), teintes[role])
 
     def _apres_la_fin(self, q, b, r):
         x = self.x(b.duree)
@@ -152,7 +175,7 @@ class VueRouleau(VueTemps):
         q.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()))
 
     def _touches(self, q, visibles, bat):
-        sons = self.edition.sons(self.edition.piste) if bat else {}
+        sons = self.edition.sons(self.edition.piste_boucle) if bat else {}
         for i, note in visibles:
             r = QRectF(0, self.HAUT + i * self.h - self.dy, self.GAUCHE - 1, self.h)
             if bat:
@@ -218,6 +241,10 @@ class VueRouleau(VueTemps):
         if b is None or self._geste or self._cadre is not None or not (droit or e.button() == Qt.MouseButton.LeftButton):
             return
         maj, ctrl = (bool(e.modifiers() & k) for k in (Qt.KeyboardModifier.ShiftModifier, Qt.KeyboardModifier.ControlModifier))
+        if self.clic_accord(e):
+            return
+        if ed.piste != ed.piste_boucle:  # on revient travailler sur cette boucle
+            ed.choisir_piste(ed.piste_boucle)
         if p.y() < self.HAUT:
             if abs(p.x() - self.x(b.duree)) < 9:
                 self._geste = ("fin",)
@@ -249,7 +276,7 @@ class VueRouleau(VueTemps):
             ed.choisir_notes(ed.notes if (b.id, note) in ed.notes else {(b.id, note)})
             ed.level, self.curseur = note.level, note.debut
             if not bord:
-                ed.ecouter(ed.piste, note.note, note.level)
+                ed.ecouter(ed.piste_boucle, note.note, note.level)
             self._geste = ("duree" if bord else "corps", self.t(p.x()), note, set(ed.notes), maj, note.note)
 
     def _ajouter(self, p):
@@ -264,7 +291,7 @@ class VueRouleau(VueTemps):
         else:
             ed.choisir_notes({(b.id, n)}, True)
             self._geste = ("neuve", n)
-        ed.ecouter(ed.piste, n.note, n.level)
+        ed.ecouter(ed.piste_boucle, n.note, n.level)
 
     def _loger(self, m, fin):
         """Écrire après la fin de la boucle l'allonge jusqu'à la mesure entière."""
@@ -281,7 +308,7 @@ class VueRouleau(VueTemps):
         if note != self._touche:
             self._touche = note
             if note is not None:
-                self.edition.ecouter(self.edition.piste, note)
+                self.edition.ecouter(self.edition.piste_boucle, note)
             self.actualiser()
 
     def _regler_niveau(self, p):
@@ -367,7 +394,7 @@ class VueRouleau(VueTemps):
         haut = self._note_a(p.y())
         if haut != entendue:
             self._geste = (*self._geste[:5], haut)
-            ed.ecouter(ed.piste, haut, note.level)
+            ed.ecouter(ed.piste_boucle, haut, note.level)
 
     def _tirer_fin(self, p):
         c, b = self.edition.composition, self.boucle
@@ -398,7 +425,9 @@ class VueRouleau(VueTemps):
         if b is None:
             return
         curseur, aide = Qt.CursorShape.ArrowCursor, ""
-        if p.y() < self.HAUT:
+        if self.REGLE <= p.y() < self.HAUT:
+            aide = AIDE_ACCORDS if p.x() >= self.GAUCHE else ""
+        elif p.y() < self.HAUT:
             if abs(p.x() - self.x(b.duree)) < 9:
                 curseur, aide = Qt.CursorShape.SizeHorCursor, AIDE_FIN
         elif self._zone_niveaux().contains(p):
@@ -406,6 +435,9 @@ class VueRouleau(VueTemps):
         elif p.x() >= self.GAUCHE:
             note, bord = self._sous(p)
             aide = AIDE_FRAPPE if self.batterie else AIDE_NOTE if note else AIDE_VIDE
+            m = self.edition.extrait()
+            if m.accords and not self.batterie:
+                aide = f"{place_dans_l_accord(self._note_a(p.y()), m.accord_a(int(self.t(p.x()))), m.armure)}. {aide}"
             curseur = Qt.CursorShape.SizeHorCursor if bord else curseur
         self.viewport().setCursor(curseur)
         self.edition.aide.emit(aide)
