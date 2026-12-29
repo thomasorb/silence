@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
     QScrollArea, QSlider, QSpinBox, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
+from .. import exemples
 from ..audio import alsa, config as cfg
 from ..audio.midi import Midi
 from ..audio.noyau import SOURCE_CLAVIER
@@ -73,7 +74,7 @@ class Fenetre(QMainWindow):
         self._boucle_prise = None  # dernière boucle où la prise a écrit
         self._canaux_tenus = {}  # note du clavier à l'écran -> canal où elle sonne
         self.bibliotheque = bibliotheque.Bibliotheque(chemin_grilles)
-        self.chemin = None
+        self.chemin, self._titre = None, "Sans titre"
         self._editeurs = {}
         self._preparation = None
         self._pret = self._modifie = False
@@ -155,6 +156,10 @@ class Fenetre(QMainWindow):
                 fichier.addAction(nom, touche, action)
             else:
                 fichier.addSeparator()
+            if nom == "Ouvrir…":
+                self.menu_exemples = fichier.addMenu("Exemples")
+                for cle, titre in exemples.TITRES.items():
+                    self.menu_exemples.addAction(titre, lambda c=cle: self._ouvrir_exemple(c))
         edition = self.menuBar().addMenu("Édition")
         edition.addAction("Annuler", "Ctrl+Z", self._annuler)
         edition.addAction("Rétablir", "Ctrl+Shift+Z", self._refaire)
@@ -361,7 +366,7 @@ class Fenetre(QMainWindow):
 
     def _marquer(self, modifie):
         self._modifie = modifie
-        nom = Path(self.chemin).stem if self.chemin else "Sans titre"
+        nom = Path(self.chemin).stem if self.chemin else self._titre
         self.setWindowTitle(f"{nom}{' *' if modifie else ''} — Silence")
 
     # Son
@@ -843,7 +848,7 @@ class Fenetre(QMainWindow):
             if self.pilote.compose:
                 self.pilote.tempo = self.pilote.composition.tempo
                 self._montrer_pilote()
-            self.chemin = None
+            self.chemin, self._titre = None, "Sans titre"
             self._marquer(False)
 
     def _ouvrir(self):
@@ -851,6 +856,12 @@ class Fenetre(QMainWindow):
             chemin, _ = QFileDialog.getOpenFileName(self, "Ouvrir un projet", "", FILTRE)
             if chemin:
                 self.charger_projet(chemin)
+
+    def _ouvrir_exemple(self, cle):
+        """Ouvre une copie : enregistrer demande un nouveau nom, et l'exemple reste intact."""
+        if self._garder() and self.charger_projet(exemples.chemin(cle)):
+            self.chemin, self._titre = None, exemples.TITRES[cle]
+            self._marquer(False)
 
     def _enregistrer(self):
         if not self.chemin:
@@ -865,7 +876,7 @@ class Fenetre(QMainWindow):
         return True
 
     def _enregistrer_sous(self):
-        chemin, _ = QFileDialog.getSaveFileName(self, "Enregistrer le projet", self.chemin or "projet.silence", FILTRE)
+        chemin, _ = QFileDialog.getSaveFileName(self, "Enregistrer le projet", self.chemin or f"{self._titre if self._titre != 'Sans titre' else 'projet'}.silence", FILTRE)
         if not chemin:
             return False
         self.chemin = chemin if chemin.endswith(".silence") else f"{chemin}.silence"

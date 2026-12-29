@@ -259,3 +259,16 @@ def test_une_erreur_de_dessin_ne_ferme_pas_silence(app, monkeypatch, capsys):
     assert secours.boite.isVisible() and "oups" in secours.boite.detailedText()
     assert capsys.readouterr().err.count("ValueError: oups") == 1
     secours.boite.close()
+
+
+def test_un_exemple_s_ouvre_comme_une_copie(fenetre):
+    from silence import exemples
+
+    for action, (cle, titre) in zip(fenetre.menu_exemples.actions(), exemples.TITRES.items(), strict=True):
+        assert action.text() == titre
+        action.trigger()
+        assert fenetre.chemin is None and not fenetre._modifie
+        assert fenetre.windowTitle().startswith(titre)
+        assert fenetre.pilote.composition.morceau.clips and fenetre.mode == "boucles"
+    fenetre._nouveau()
+    assert fenetre.windowTitle().startswith("Sans titre")
