@@ -108,6 +108,8 @@ class Catalogue:
         ancien = fichier.read_text() if fichier.exists() else None
         ancienne_classe = self._classes.pop(type_, None)
         fichier.write_text(texte)
+        # Python croit inchangé un fichier de même taille réécrit dans la même seconde, et relirait l'ancien code.
+        Path(importlib.util.cache_from_source(str(fichier))).unlink(missing_ok=True)
         importlib.invalidate_caches()
         try:
             classe = self._charger(type_)

@@ -152,7 +152,7 @@ class _Traduction:
         for i in self.noeuds:
             g = groupe(i)
             amont_global.setdefault(g, [])
-            amont_global[g] += [groupe(j) for j in amont[i] if groupe(j) != g]
+            amont_global[g] += [groupe(j) for j in amont[i] if g != VOIX or groupe(j) != VOIX]
         ordre = trier(list(amont_global), lambda i: list(dict.fromkeys(amont_global[i])))
         self.a_des_voix = bool(voix)
         # Tout ce dont les voix ont besoin passe avant elles.

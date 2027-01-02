@@ -232,6 +232,15 @@ def test_sauvegarde(rack, tmp_path):
         autre.depuis_dict({"n'importe": "quoi"})
 
 
+def test_instrument_reecrit_dans_la_meme_seconde(tmp_path):
+    catalogue = Catalogue(tmp_path)
+    for valeur in (0.3, 0.5, 0.4):
+        catalogue.enregistrer({"nom": "Fixe", "noeuds": [{"id": "c", "type": "constante", "reglages": {"valeur": valeur}},
+                                                         {"id": "f", "type": "sortie_audio", "reglages": {}}],
+                               "fils": [["c", "sortie", "f", "entree"]]}, "perso:fixe")
+        assert catalogue.schema("perso:fixe")["noeuds"][0]["reglages"]["valeur"] == valeur
+
+
 def test_un_projet_emporte_ses_instruments(rack, tmp_path):
     def gain(valeur):
         return {"nom": "Fixe", "noeuds": [{"id": "c", "type": "constante", "reglages": {"valeur": valeur}},
