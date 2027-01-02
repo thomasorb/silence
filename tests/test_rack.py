@@ -232,6 +232,29 @@ def test_sauvegarde(rack, tmp_path):
         autre.depuis_dict({"n'importe": "quoi"})
 
 
+def test_un_projet_emporte_ses_instruments(rack, tmp_path):
+    def gain(valeur):
+        return {"nom": "Fixe", "noeuds": [{"id": "c", "type": "constante", "reglages": {"valeur": valeur}},
+                                          {"id": "f", "type": "sortie_audio", "reglages": {"nom": "Sortie"}}],
+                "fils": [["c", "sortie", "f", "entree"]]}
+    type_ = rack.catalogue.enregistrer(gain(0.25))
+    brancher(rack, type_)
+    fichier = tmp_path / "essai.silence"
+    rack.enregistrer(fichier)
+    contenu = json.loads(fichier.read_text())
+    assert list(contenu["instruments"]) == [type_]
+    ailleurs = Rack(Catalogue(tmp_path / "ailleurs"))
+    assert ailleurs.depuis_dict(contenu) == []
+    assert ailleurs.calculer(0.1)[-1, 0] == pytest.approx(0.25, abs=1e-3)
+    # déjà là : le sien reste
+    ailleurs.catalogue.enregistrer(gain(0.5), type_)
+    assert ailleurs.depuis_dict(contenu) == [] and ailleurs.calculer(0.1)[-1, 0] == pytest.approx(0.5, abs=1e-3)
+    # un projet abîmé, ou qui vise hors du dossier
+    contenu["instruments"] = {"perso:../mal": gain(1), "synthe": gain(1), "perso:vide": {"noeuds": []}, "perso:faux": "print()"}
+    assert len([p for p in ailleurs.depuis_dict(contenu) if p.startswith("Instrument ignoré")]) == 4
+    assert [f.name for f in (tmp_path / "ailleurs").glob("*.py")] == ["fixe.py"] and not list(tmp_path.glob("*.py"))
+
+
 def test_retirer_libere_les_cables(rack):
     for _ in range(3):
         a = brancher(rack, "synthe")

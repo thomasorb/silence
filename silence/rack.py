@@ -333,7 +333,7 @@ class Rack:
             raise ErreurRack("Ce fichier n'est pas un rack Silence.")
         if contenu.get("version", 0) > VERSION:
             raise ErreurRack("Ce rack vient d'une version plus récente de Silence.")
-        problemes = []
+        problemes = self.catalogue.accueillir(contenu.get("instruments", {}))
         self.vider()
         for d in contenu["appareils"]:
             try:
@@ -359,6 +359,8 @@ class Rack:
 
     def enregistrer(self, chemin, supplement=None):
         contenu = {**self.vers_dict(), **(supplement or {})}
+        if instruments := self.catalogue.emporter(a.type for a in self.appareils):
+            contenu["instruments"] = instruments
         temporaire = Path(f"{chemin}.tmp")
         temporaire.write_text(json.dumps(contenu, indent=1, ensure_ascii=False))
         temporaire.replace(chemin)

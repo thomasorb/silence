@@ -75,6 +75,27 @@ class Catalogue:
         texte = self.classe(type_).schema
         return json.loads(texte) if texte else None
 
+    def emporter(self, types):
+        """Les schémas des instruments personnels parmi `types`, à ranger dans un projet pour qu'il s'ouvre ailleurs."""
+        return {t: s for t in dict.fromkeys(types) if t.startswith(PREFIXE) and (s := self.schema(t))}
+
+    def accueillir(self, instruments):
+        """Ajoute les instruments qu'un projet apporte et qui manquent ici. Renvoie la liste des problèmes.
+
+        Un instrument déjà présent n'est jamais remplacé. Le code est réécrit à partir du schéma : un projet
+        ne peut pas en apporter.
+        """
+        if not isinstance(instruments, dict):
+            return ["Les instruments de ce projet sont illisibles."]
+        problemes = []
+        for type_, schema in instruments.items():
+            try:
+                if not self.fichier(type_).is_file():
+                    self.enregistrer(schema, type_)
+            except (ErreurRack, generateur.ErreurSchema, AttributeError) as e:
+                problemes.append(f"Instrument ignoré : {e}")
+        return problemes
+
     def enregistrer(self, schema, type_=None):
         """Écrit la classe d'un schéma et la compile. Renvoie son type.
 
