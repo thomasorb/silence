@@ -201,6 +201,9 @@ l'entoure en rouge et s'explique en haut. Ctrl+S compile l'instrument et met à
 jour le rack, même pendant la lecture. Un instrument fourni n'est jamais modifié :
 l'éditeur en fait une copie.
 
+Un projet emporte les instruments personnels dont il se sert. Ouvert sur un autre
+ordinateur, il ajoute ceux qui manquent, sans jamais remplacer ceux qui y sont déjà.
+
 Les classes écrites sont dans `~/.local/share/silence/instruments`. On peut aussi
 en écrire une à la main et la poser dans ce dossier :
 

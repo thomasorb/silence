@@ -63,6 +63,9 @@ def test_boucle_refusee_sauf_avec_un_retard():
     with pytest.raises(ErreurSchema, match="boucle") as e:
         generer(schema(noeuds, fils))
     assert e.value.noeud in ("a", "m")
+    with pytest.raises(ErreurSchema, match="boucle") as e:      # un module relié à lui-même
+        generer(schema(noeuds, [["a", "sortie", "a", "a"], ["a", "sortie", "fin", "entree"]]))
+    assert e.value.noeud == "a"
     noeuds.append(("r", "retard1", {}))
     fils[1] = ["r", "sortie", "a", "a"]
     fils.append(["m", "sortie", "r", "entree"])
